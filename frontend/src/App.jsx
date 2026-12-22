@@ -285,6 +285,9 @@ function MyLinks({ user }) {
   const [editing, setEditing] = useState("");
 
   useEffect(() => {
+    setLoading(true);
+    setError("");
+    setLinks([]);
     api.list().then(setLinks).catch(err => setError(err.message)).finally(() => setLoading(false));
   }, [user?.id]);
 
