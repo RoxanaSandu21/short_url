@@ -2,13 +2,13 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
-import crypto from "node:crypto";
 import net from "node:net";
 import { readFileSync } from "node:fs";
 import bcrypt from "bcryptjs";
 import { findBlockedDomain, normalizeHostname, parseHostfile } from "./blocklist.js";
 import jwt from "jsonwebtoken";
 import validator from "validator";
+import { ALIAS, makeCode, isValidUrl } from "./services/urlService.js";
 import { rateLimit } from "express-rate-limit";
 import { User, Link, ExpiredCode, LinkVisit } from "./models/index.js";
 import createAuthRouter from "./routes/authRoutes.js";
@@ -111,11 +111,7 @@ const createLimiter = rateLimit({
 app.use("/api/auth", authLimiter);
 app.use("/api/links", (req, res, next) => req.method === "POST" ? createLimiter(req, res, next) : next());
 
-const ALIAS = /^[a-zA-Z0-9_-]{3,30}$/;
 const TOMBSTONE_DAYS = 30;
-const makeCode = () => crypto.randomBytes(5).toString("base64url");
-const isValidUrl = value => typeof value === "string" &&
-  validator.isURL(value, { protocols: ["http", "https"], require_protocol: true, require_valid_protocol: true });
 const makeToken = user => jwt.sign({ userId: user._id.toString() }, JWT_SECRET, { expiresIn: "7d" });
 const publicUser = user => ({
   id: user._id.toString(),
