@@ -3,7 +3,6 @@ import AppError from "../errors/AppError.js";
 import { createLinkPresenter } from "./linkPresenter.js";
 import { tombstoneExpiryDate } from "../utils/expiration.js";
 
-const TOMBSTONE_DAYS = 30;
 const OWNER_ID_PATTERN = /^[\s\S]{8,100}$/;
 
 function safeBody(value) {
