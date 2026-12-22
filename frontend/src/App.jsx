@@ -5,6 +5,22 @@ import {
   BarChart3, Globe, LoaderCircle, LogOut, Menu, MousePointerClick, Pencil, QrCode, ShieldCheck, Trash2, TrendingUp, Users, X, Zap
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import {
+  deletePendingRequest,
+  getCachedLinks,
+  isNetworkError,
+  listPendingRequests,
+  LINKS_UPDATED,
+  movePendingScope,
+  offlineScopeKey,
+  requestPendingSync,
+  saveCachedLinks,
+  savePendingRequest,
+  SYNC_REQUESTED,
+  syncPendingRequests,
+  updatePendingRequest,
+  OFFLINE_DATA_CHANGED
+} from "./offline.js";
 
 const API = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const TOKEN_KEY = "shortly-token";
@@ -37,7 +53,11 @@ async function request(path, options = {}) {
   });
   if (response.status === 204) return null;
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.message || "Request failed.");
+  if (!response.ok) {
+    const error = new Error(data.message || "Request failed.");
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -112,6 +132,17 @@ function Nav({ user, onLogout }) {
 function Result({ link }) {
   const [copied, setCopied] = useState(false);
   const [qr, setQr] = useState(false);
+
+  if (link.pending) {
+    return (
+      <section className="animate-rise rounded-2xl border border-amber-200 bg-amber-50 p-5 sm:p-6">
+        <p className="mb-2 text-xs font-bold uppercase tracking-widest text-amber-700">Saved for offline synchronization</p>
+        <p className="break-all font-semibold text-slate-800">{link.longUrl}</p>
+        <p className="mt-3 text-sm text-amber-800">This request is saved on this device. It does not have a working short URL yet. Shortly will create the real short link when the server is reachable again.</p>
+        <p className="mt-3 text-xs text-amber-700">You can see its synchronization status in My links.</p>
+      </section>
+    );
+  }
   async function copy() {
     await navigator.clipboard.writeText(link.shortUrl);
     setCopied(true);
@@ -134,7 +165,7 @@ function Result({ link }) {
   );
 }
 
-function Home({ user }) {
+function Home({ user, online }) {
   const [url, setUrl] = useState("");
   const [alias, setAlias] = useState("");
   const [expiry, setExpiry] = useState("");
@@ -147,14 +178,29 @@ function Home({ user }) {
     setError("");
     setResult(null);
     setBusy(true);
+    const requestData = {
+      longUrl: url.trim(),
+      customAlias: alias.trim() || undefined,
+      expiresAt: expiry ? new Date(expiry).toISOString() : null
+    };
     try {
-      setResult(await api.create({
-        longUrl: url.trim(),
-        customAlias: alias.trim() || undefined,
-        expiresAt: expiry ? new Date(expiry).toISOString() : null
-      }));
+      setResult(await api.create(requestData));
     } catch (err) {
-      setError(err.message);
+      if (isNetworkError(err)) {
+        try {
+          await savePendingRequest({
+            id: crypto.randomUUID(),
+            scopeKey: offlineScopeKey(user),
+            ...requestData
+          });
+          setResult({ pending: true, longUrl: requestData.longUrl });
+          setError("");
+        } catch (storageError) {
+          setError(storageError.message || "Could not save this request for offline synchronization.");
+        }
+      } else {
+        setError(err.message);
+      }
     } finally {
       setBusy(false);
     }
@@ -170,6 +216,7 @@ function Home({ user }) {
           <p className="mx-auto mt-6 max-w-xl text-base leading-7 text-slate-600 sm:text-lg">Turn long, messy URLs into clean links that are easy to share, track and remember.</p>
           <form onSubmit={submit} className="mx-auto mt-10 max-w-2xl rounded-3xl border border-slate-200 bg-white p-3 text-left shadow-2xl shadow-slate-900/10 sm:p-5">
             <label htmlFor="url" className="mb-2 block text-sm font-semibold text-slate-700">Paste your long URL</label>
+            {!online && <p className="mb-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">You're offline. New shortening requests will be saved on this device and synchronized when the server is reachable.</p>}
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-indigo-400 focus-within:ring-4 focus-within:ring-indigo-100">
                 <Link2 size={18} className="shrink-0 text-slate-400"/>
