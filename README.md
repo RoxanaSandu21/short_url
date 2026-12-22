@@ -18,7 +18,7 @@ Backend defaults to port 5000. The frontend Vite proxy forwards API and short-co
 - Users can register and log in. Authenticated links are associated with their account and available after logging in from another device.
 - When someone signs in from a browser that already has anonymous links, those existing links are transferred to that account.
 - A destination is deduplicated globally: accounts and anonymous browsers that shorten the same active URL reuse one short code.
-- The shared short link is listed in each account/browser that has used it. Editing or deleting a shared link changes/removes it for everyone using that code.
+- The shared short link is listed in each account/browser that has used it. Everyone can view and copy it, but only its original owner can edit or delete it. Changes or deletion by the original owner affect everyone using that code.
 - The administrator has a separate dashboard that can view link activity across all users.
 
 ## Administrator setup
@@ -42,7 +42,7 @@ The application stores the city/region/country returned by the provider but does
 
 Expired links are removed from the links collection using MongoDB's TTL index. Before removing an expired link, the app keeps a small tombstone containing its short code and expiry date. This allows the redirect endpoint to keep returning **410 Gone** for 30 days after expiration even after the original link record has been deleted; after that retention period, the old code returns **404 Not Found**.
 
-When the same normalized destination is shortened by any account or browser, the active short link is reused globally. Each additional account/browser is granted access to that shared link, so it appears in their **My links** list. A sparse unique database index on the canonical destination key protects this rule even when requests arrive at nearly the same time. Editing or deleting a shared link affects all users who use that code. An expired link does not block creation of a new short link.
+When the same normalized destination is shortened by any account or browser, the active short link is reused globally. Each additional account/browser is granted read access to that shared link, so it appears in their **My links** list. Only the original account/browser owner can edit or delete it. A sparse unique database index on the canonical destination key protects global reuse when requests arrive at nearly the same time. Changes or deletion by the original owner affect all users who use that code. An expired link does not block creation of a new short link.
 
 ## API
 
@@ -56,9 +56,9 @@ Passwords are hashed with bcryptjs. Authenticated endpoints require an `Authoriz
 ### Links
 - `POST /api/links` — create/reuse a link; public, accepts `longUrl`, `ownerId` for anonymous browser ownership, optional `customAlias` and optional `expiresAt`.
 - `GET /api/links?ownerId=...` — list anonymous browser links or the authenticated user's links.
-- `PUT /api/links/:code` — update destination, alias and expiration (original owner or a user/browser granted shared access).
+- `PUT /api/links/:code` — update destination, alias and expiration (original owner only).
 - `GET /api/links/:code/stats` — public link details and hit count.
-- `DELETE /api/links/:code` — delete a link (original owner or a user/browser granted shared access; deleting a shared link removes it for everyone).
+- `DELETE /api/links/:code` — delete a link (original owner only; deleting a shared link removes it for everyone).
 - `GET /:code` — atomically increments hits and responds with HTTP 302; expired links return HTTP 410.
 
 ### Admin
