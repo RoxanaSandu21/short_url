@@ -61,7 +61,18 @@ function blockedDomainForUrl(value) {
     return null;
   }
 }
-app.use(cors({ origin: process.env.CLIENT_URL || "http://localhost:5173" }));
+const allowedClientOrigins = new Set(
+  (process.env.CLIENT_URL || "http://localhost:5173")
+    .split(",")
+    .map(origin => origin.trim())
+    .filter(Boolean)
+);
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || allowedClientOrigins.has(origin)) return callback(null, true);
+    return callback(new Error("This frontend origin is not allowed by CORS."));
+  }
+}));
 app.use(express.json({ limit: "10kb" }));
 
 const JWT_SECRET = process.env.JWT_SECRET;
