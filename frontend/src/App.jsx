@@ -2,12 +2,21 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowRight, ArrowUpRight, Check, Copy, ExternalLink, Eye, Link2,
-  LoaderCircle, LogOut, Menu, Pencil, QrCode, ShieldCheck, Trash2, X, Zap
+  BarChart3, Globe, LoaderCircle, LogOut, Menu, MousePointerClick, Pencil, QrCode, ShieldCheck, Trash2, TrendingUp, Users, X, Zap
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 
 const API = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const TOKEN_KEY = "shortly-token";
+
+function browserOwnerId() {
+  let id = localStorage.getItem("shortly-owner-id");
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem("shortly-owner-id", id);
+  }
+  return id;
+}
 
 async function request(path, options = {}) {
   const token = localStorage.getItem(TOKEN_KEY);
@@ -30,11 +39,12 @@ const api = {
   login: data => request("/api/auth/login", { method: "POST", body: JSON.stringify(data) }),
   me: () => request("/api/auth/me"),
   claimLegacy: ownerId => request("/api/links/claim-legacy", { method: "POST", body: JSON.stringify({ ownerId }) }),
-  create: data => request("/api/links", { method: "POST", body: JSON.stringify(data) }),
-  list: () => request("/api/links"),
+  create: data => request("/api/links", { method: "POST", body: JSON.stringify({ ...data, ownerId: browserOwnerId() }) }),
+  list: () => request("/api/links?ownerId=" + encodeURIComponent(browserOwnerId())),
   stats: code => request("/api/links/" + encodeURIComponent(code) + "/stats"),
-  update: (code, data) => request("/api/links/" + encodeURIComponent(code), { method: "PUT", body: JSON.stringify(data) }),
-  remove: code => request("/api/links/" + encodeURIComponent(code), { method: "DELETE" })
+  update: (code, data) => request("/api/links/" + encodeURIComponent(code) + "?ownerId=" + encodeURIComponent(browserOwnerId()), { method: "PUT", body: JSON.stringify({ ...data, ownerId: browserOwnerId() }) }),
+  remove: code => request("/api/links/" + encodeURIComponent(code) + "?ownerId=" + encodeURIComponent(browserOwnerId()), { method: "DELETE" }),
+  adminOverview: () => request("/api/admin/overview")
 };
 
 const navClass = ({ isActive }) =>
@@ -52,7 +62,8 @@ function Nav({ user, onLogout }) {
         </Link>
         <nav className="hidden items-center gap-2 sm:flex">
           <NavLink to="/" end className={navClass}>Shorten a link</NavLink>
-          {user && <NavLink to="/my-links" className={navClass}>My links</NavLink>}
+          <NavLink to="/my-links" className={navClass}>My links</NavLink>
+          {user?.role === "admin" && <NavLink to="/admin" className={navClass}>Admin dashboard</NavLink>}
         </nav>
         <div className="hidden items-center gap-3 sm:flex">
           {user ? (
@@ -75,6 +86,7 @@ function Nav({ user, onLogout }) {
           {user ? (
             <>
               <NavLink onClick={() => setOpen(false)} to="/my-links" className={navClass}>My links</NavLink>
+              {user.role === "admin" && <NavLink onClick={() => setOpen(false)} to="/admin" className={navClass}>Admin dashboard</NavLink>}
               <button onClick={() => { setOpen(false); onLogout(); }} className="flex items-center gap-2 px-4 py-2 text-left text-sm font-semibold text-slate-600"><LogOut size={15}/> Log out</button>
             </>
           ) : (
@@ -124,7 +136,6 @@ function Home({ user }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (!user) return;
     setError("");
     setResult(null);
     setBusy(true);
@@ -156,13 +167,13 @@ function Home({ user }) {
                 <Link2 size={18} className="shrink-0 text-slate-400"/>
                 <input id="url" type="url" required pattern="https?://.+" title="Enter a URL starting with http:// or https://" placeholder="https://example.com/my/very/long/url" value={url} onChange={e => setUrl(e.target.value)} className="h-12 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-slate-400"/>
               </div>
-              <button disabled={!user || busy} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60">{busy ? "Creating..." : "Shorten URL"} <ArrowRight size={17}/></button>
+              <button disabled={busy} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60">{busy ? "Creating..." : "Shorten URL"} <ArrowRight size={17}/></button>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div><label htmlFor="alias" className="mb-1.5 block text-xs font-semibold text-slate-600">Custom alias <span className="font-normal text-slate-400">(optional)</span></label><input id="alias" value={alias} onChange={e => setAlias(e.target.value)} maxLength={30} disabled={!user} placeholder="e.g. campus-2026" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
-              <div><label htmlFor="expiry" className="mb-1.5 block text-xs font-semibold text-slate-600">Expiration date <span className="font-normal text-slate-400">(optional)</span></label><input id="expiry" type="datetime-local" min={new Date(Date.now()+60000).toISOString().slice(0,16)} value={expiry} onChange={e => setExpiry(e.target.value)} disabled={!user} className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-600 outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
+              <div><label htmlFor="alias" className="mb-1.5 block text-xs font-semibold text-slate-600">Custom alias <span className="font-normal text-slate-400">(optional)</span></label><input id="alias" value={alias} onChange={e => setAlias(e.target.value)} maxLength={30} placeholder="e.g. campus-2026" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
+              <div><label htmlFor="expiry" className="mb-1.5 block text-xs font-semibold text-slate-600">Expiration date <span className="font-normal text-slate-400">(optional)</span></label><input id="expiry" type="datetime-local" min={new Date(Date.now()+60000).toISOString().slice(0,16)} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-600 outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
             </div>
-            {!user && <div className="mt-4 rounded-xl bg-indigo-50 px-4 py-3 text-sm text-indigo-800">Create a free account or log in to shorten links and manage them from any device. <Link to="/register" className="font-bold underline">Create account</Link></div>}
+            {!user && <div className="mt-4 rounded-xl bg-indigo-50 px-4 py-3 text-sm text-indigo-800">You can shorten links without an account. <Link to="/register" className="font-bold underline">Create an account</Link> to sync your links across devices and manage them from your account.</div>}
             {error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">{error}</p>}
             {result && <div className="mt-5"><Result link={result}/></div>}
             <p className="mt-4 text-center text-xs text-slate-400">Only valid HTTP and HTTPS links are accepted.</p>
@@ -265,7 +276,7 @@ function EditLink({ item, onSave, onCancel }) {
   );
 }
 
-function MyLinks() {
+function MyLinks({ user }) {
   const [links, setLinks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -301,7 +312,7 @@ function MyLinks() {
   return (
     <main className="mx-auto min-h-[75vh] max-w-6xl px-5 py-12 sm:py-16">
       <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
-        <div><p className="text-sm font-bold uppercase tracking-widest text-indigo-600">Your workspace</p><h1 className="mt-2 text-3xl font-black sm:text-4xl">My links</h1><p className="mt-2 text-slate-500">Your short links, synced to your account.</p></div>
+        <div><p className="text-sm font-bold uppercase tracking-widest text-indigo-600">Your workspace</p><h1 className="mt-2 text-3xl font-black sm:text-4xl">My links</h1><p className="mt-2 text-slate-500">{user ? "Your account links and links saved in this browser." : "Links created in this browser. Log in to sync them across devices."}</p></div>
         <Link to="/" className="inline-flex h-11 items-center gap-2 self-start rounded-xl bg-indigo-600 px-5 text-sm font-bold text-white hover:bg-indigo-700"><Link2 size={17}/> Create a link</Link>
       </div>
       {error && <p className="mt-6 rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p>}
@@ -355,6 +366,95 @@ function Stats() {
       <section className="mt-4 rounded-2xl border bg-white p-6 shadow-sm"><div className="flex items-center gap-3"><div className="grid h-11 w-11 place-items-center rounded-xl bg-indigo-50 text-indigo-600"><Eye size={21}/></div><div><p className="text-sm font-semibold text-slate-500">Total visits</p><p className="text-3xl font-black tabular-nums">{link.clicks.toLocaleString()}</p></div></div><p className="mt-3 text-xs text-slate-400">Each successful redirect adds one visit.</p></section>
     </main>
   );
+}
+
+
+function AdminDashboard() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api.adminOverview().then(setData).catch(err => setError(err.message));
+  }, []);
+
+  if (error) return <main className="mx-auto min-h-[70vh] max-w-6xl px-5 py-16"><div className="rounded-2xl bg-rose-50 p-5 text-rose-700">{error}</div></main>;
+  if (!data) return <main className="flex min-h-[70vh] items-center justify-center gap-2 text-slate-500"><LoaderCircle className="animate-spin"/> Loading dashboard...</main>;
+
+  const maxDaily = Math.max(1, ...data.dailyVisits.map(day => day.visits));
+  const locationTotal = data.locations.reduce((sum, item) => sum + item.visits, 0);
+
+  return (
+    <main className="mx-auto min-h-[75vh] max-w-6xl px-5 py-12 sm:py-16">
+      <div>
+        <p className="text-sm font-bold uppercase tracking-widest text-indigo-600">Administration</p>
+        <h1 className="mt-2 text-3xl font-black sm:text-4xl">Admin dashboard</h1>
+        <p className="mt-2 text-slate-500">Overview of links and visit activity across all users.</p>
+      </div>
+
+      <section className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border bg-white p-5 shadow-sm"><div className="flex items-center justify-between text-slate-500"><span className="text-sm font-semibold">Active links</span><Link2 className="text-indigo-600"/></div><p className="mt-4 text-3xl font-black tabular-nums">{data.summary.totalLinks.toLocaleString()}</p></div>
+        <div className="rounded-2xl border bg-white p-5 shadow-sm"><div className="flex items-center justify-between text-slate-500"><span className="text-sm font-semibold">Registered users</span><Users className="text-indigo-600"/></div><p className="mt-4 text-3xl font-black tabular-nums">{data.summary.totalUsers.toLocaleString()}</p></div>
+        <div className="rounded-2xl border bg-white p-5 shadow-sm"><div className="flex items-center justify-between text-slate-500"><span className="text-sm font-semibold">Visits (last 30 days)</span><MousePointerClick className="text-indigo-600"/></div><p className="mt-4 text-3xl font-black tabular-nums">{data.summary.visitsLast30Days.toLocaleString()}</p></div>
+        <div className="rounded-2xl border bg-white p-5 shadow-sm"><div className="flex items-center justify-between text-slate-500"><span className="text-sm font-semibold">Average visits / day</span><TrendingUp className="text-indigo-600"/></div><p className="mt-4 text-3xl font-black tabular-nums">{data.summary.averageDailyVisits.toLocaleString()}</p><p className="mt-1 text-xs text-slate-400">Based on the last 30 days</p></div>
+      </section>
+
+      <section className="mt-5 grid gap-5 lg:grid-cols-[1.4fr_1fr]">
+        <div className="rounded-2xl border bg-white p-5 shadow-sm sm:p-6">
+          <div className="flex items-center gap-2"><BarChart3 className="text-indigo-600"/><h2 className="font-bold">Daily visits</h2></div>
+          <p className="mt-1 text-xs text-slate-400">Recorded redirects during the last 30 days</p>
+          <div className="mt-6 flex h-44 items-end gap-1">
+            {data.dailyVisits.map(day => (
+              <div key={day.date} className="group relative flex h-full flex-1 items-end" title={day.date + ": " + day.visits + " visits"}>
+                <div className="w-full rounded-t-sm bg-indigo-500/80 hover:bg-indigo-700" style={{ height: Math.max(day.visits ? 5 : 2, day.visits / maxDaily * 100) + "%" }}/>
+              </div>
+            ))}
+          </div>
+          <div className="mt-2 flex justify-between text-[10px] text-slate-400"><span>{data.dailyVisits[0]?.date}</span><span>{data.dailyVisits[data.dailyVisits.length - 1]?.date}</span></div>
+        </div>
+
+        <div className="rounded-2xl border bg-white p-5 shadow-sm sm:p-6">
+          <div className="flex items-center gap-2"><Globe className="text-indigo-600"/><h2 className="font-bold">Visitor locations</h2></div>
+          <p className="mt-1 text-xs text-slate-400">By country · last 30 days</p>
+          {!data.geolocationEnabled ? (
+            <p className="mt-5 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">Geolocation is not configured. Add an IPINFO_TOKEN to the backend environment to enable country-level visitor locations.</p>
+          ) : data.locations.length === 0 ? (
+            <p className="mt-5 text-sm text-slate-500">No location data has been recorded yet.</p>
+          ) : (
+            <div className="mt-5 space-y-4">
+              {data.locations.map(location => (
+                <div key={location.country}>
+                  <div className="mb-1 flex justify-between gap-3 text-sm"><span className="truncate font-medium">{location.country}</span><span className="shrink-0 tabular-nums text-slate-500">{location.visits}</span></div>
+                  <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-500" style={{ width: (location.visits / Math.max(1, locationTotal) * 100) + "%" }}/></div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="mt-5 overflow-hidden rounded-2xl border bg-white shadow-sm">
+        <div className="border-b px-5 py-4 sm:px-6"><h2 className="font-bold">Most accessed URLs</h2><p className="mt-1 text-xs text-slate-400">Top 10 currently active short links, ranked by total clicks</p></div>
+        {data.topLinks.length === 0 ? <p className="p-8 text-sm text-slate-500">No active links yet.</p> : (
+          <div className="divide-y divide-slate-100">
+            {data.topLinks.map(item => (
+              <article key={item.code} className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                <div className="min-w-0">
+                  <a href={item.shortUrl} target="_blank" rel="noreferrer" className="break-all font-semibold text-indigo-700 hover:underline">{item.shortUrl}</a>
+                  <p className="mt-1 truncate text-sm text-slate-500">{item.longUrl}</p>
+                  <p className="mt-1 text-xs text-slate-400">{item.owner.name}{item.owner.email ? " · " + item.owner.email : ""}</p>
+                </div>
+                <div className="shrink-0 text-left sm:text-right"><p className="text-lg font-black tabular-nums">{item.clicks.toLocaleString()}</p><p className="text-xs text-slate-400">visits</p></div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+      <p className="mt-4 text-xs text-slate-400">Daily and geographic analytics are collected from redirects after visit tracking was enabled. Raw visitor IP addresses are not stored.</p>
+    </main>
+  );
+}
+
+function AdminRoute({ user, children }) {
+  return user?.role === "admin" ? children : <Navigate to="/" replace/>;
 }
 
 function NotFound() {
@@ -411,7 +511,8 @@ export default function App() {
         <Route path="/" element={<Home user={user}/>}/>
         <Route path="/login" element={user ? <Navigate to="/my-links" replace/> : <AuthPage mode="login" onAuthenticated={handleAuthenticated}/>}/>
         <Route path="/register" element={user ? <Navigate to="/my-links" replace/> : <AuthPage mode="register" onAuthenticated={handleAuthenticated}/>}/>
-        <Route path="/my-links" element={<ProtectedRoute user={user}><MyLinks/></ProtectedRoute>}/>
+        <Route path="/my-links" element={<MyLinks user={user}/>}/>
+        <Route path="/admin" element={<AdminRoute user={user}><AdminDashboard/></AdminRoute>}/>
         <Route path="/:code/stats" element={<Stats/>}/>
         <Route path="*" element={<NotFound/>}/>
       </Routes>
