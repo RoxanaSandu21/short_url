@@ -490,7 +490,7 @@ app.put("/api/links/:code", optionalAuth, async (req, res, next) => {
       return res.status(400).json({ message: "A valid browser ID is required." });
     }
 
-    const existing = await Link.findOne({ code: req.params.code, ...ownerScope(req, ownerId) });
+    const existing = await Link.findOne({ code: req.params.code, ...ownerScope(req, ownerId) }).select("+ownerId");
     if (!existing) return res.status(404).json({ message: "Link not found or you do not own it." });
 
     const parsed = new URL(longUrl);
@@ -525,7 +525,7 @@ app.put("/api/links/:code", optionalAuth, async (req, res, next) => {
       clicks: existing.clicks,
       linkCreatedAt: existing.createdAt
     });
-    res.json(output(existing, req));
+    res.json(output(existing, req, ownerId));
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ message: "That alias is already in use." });
     next(error);
