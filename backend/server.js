@@ -622,8 +622,10 @@ app.use((error, req, res, next) => {
 });
 
 const port = process.env.PORT || 5000;
-mongoose.connect(process.env.MONGODB_URI)
+mongoose.connect(process.env.MONGODB_URI, { autoIndex: false })
   .then(async () => {
+    await User.syncIndexes();
+
     // Drop the former unique indexes; duplicates are checked only among active links per owner.
     await Link.collection.dropIndex("ownerId_1_normalizedUrl_1").catch(() => {});
     await Link.collection.dropIndex("userId_1_normalizedUrl_1").catch(() => {});
