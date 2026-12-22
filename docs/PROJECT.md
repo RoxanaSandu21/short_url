@@ -2,6 +2,8 @@
 
 ## 1. Overview
 
+Source code: [GitHub repository](https://github.com/RoxanaSandu21/short_url).
+
 Shortly is a MERN web application: React 19 + Vite + React Router on the client, Node.js 24 + Express 5 on the server, and MongoDB Atlas with Mongoose for persistent data. The client uses Axios to communicate with the Express REST API. The backend owns all authoritative link, account, analytics and redirect data. IndexedDB is an additional client-side queue/cache for offline use, not the primary data store.
 
 ## 2. Architecture

@@ -1,5 +1,7 @@
 # Shortly — MERN URL Shortener
 
+Source code: [GitHub repository](https://github.com/RoxanaSandu21/short_url).
+
 React + Vite + Tailwind CSS frontend, Express 5 API and MongoDB Atlas persistence.
 
 ## Project documentation
