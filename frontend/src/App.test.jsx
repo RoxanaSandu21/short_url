@@ -93,7 +93,6 @@ describe("Shortly application", () => {
     fireEvent.change(urlInput, { target: { value: "not-a-url" } });
     expect(urlInput.checkValidity()).toBe(false);
   });
-});
 
   it("validates custom aliases in the browser before sending a request", async () => {
     renderApp();
@@ -135,7 +134,7 @@ describe("Shortly application", () => {
       response: { status: 404, data: { success: false, message: "Short link not found." } }
     });
     renderApp("/missing/stats");
-    expect(await screen.findByText(/link not found/i)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Link not found" })).toBeInTheDocument();
     expect(screen.getByText("Short link not found.")).toBeInTheDocument();
   });
 
@@ -158,3 +157,4 @@ describe("Shortly application", () => {
     fireEvent.submit(screen.getByLabelText(/^name$/i).closest("form"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/already exists/i);
   });
+});
