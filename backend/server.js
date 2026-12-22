@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
 import crypto from "node:crypto";
+import net from "node:net";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import validator from "validator";
@@ -22,7 +23,8 @@ if (!JWT_SECRET) {
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, minlength: 2, maxlength: 60 },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-  passwordHash: { type: String, required: true, select: false }
+  passwordHash: { type: String, required: true, select: false },
+  role: { type: String, enum: ["user", "admin"], default: "user" }
 }, { timestamps: true });
 const User = mongoose.model("User", userSchema);
 
@@ -30,17 +32,37 @@ const linkSchema = new mongoose.Schema({
   code: { type: String, required: true, unique: true },
   longUrl: { type: String, required: true },
   normalizedUrl: { type: String, required: true },
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-  // Kept only so existing pre-account links can continue redirecting.
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: false, default: null },
   ownerId: { type: String, select: false },
   clicks: { type: Number, default: 0, min: 0 },
   expiresAt: { type: Date, default: null }
 }, { timestamps: true });
-linkSchema.index(
-  { userId: 1, normalizedUrl: 1 },
-  { unique: true, partialFilterExpression: { userId: { $exists: true } } }
-);
+linkSchema.index({ userId: 1, normalizedUrl: 1 });
+linkSchema.index({ ownerId: 1, normalizedUrl: 1 });
+linkSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 const Link = mongoose.model("Link", linkSchema);
+
+// A short-lived tombstone preserves HTTP 410 after MongoDB's TTL monitor removes an expired link.
+const expiredCodeSchema = new mongoose.Schema({
+  code: { type: String, required: true, unique: true },
+  expiresAt: { type: Date, required: true },
+  deleteAt: { type: Date, required: true }
+}, { timestamps: true });
+expiredCodeSchema.index({ deleteAt: 1 }, { expireAfterSeconds: 0 });
+const ExpiredCode = mongoose.model("ExpiredCode", expiredCodeSchema);
+
+// Visit events are used for the admin dashboard. Raw visitor IP addresses are never stored.
+const visitSchema = new mongoose.Schema({
+  linkId: { type: mongoose.Schema.Types.ObjectId, ref: "Link", required: true },
+  code: { type: String, required: true },
+  city: { type: String, default: "Unknown" },
+  region: { type: String, default: "Unknown" },
+  country: { type: String, default: "Unknown" },
+  countryCode: { type: String, default: "" }
+}, { timestamps: true });
+visitSchema.index({ createdAt: 1 });
+visitSchema.index({ country: 1, createdAt: 1 });
+const LinkVisit = mongoose.model("LinkVisit", visitSchema);
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -60,11 +82,17 @@ app.use("/api/auth", authLimiter);
 app.use("/api/links", (req, res, next) => req.method === "POST" ? createLimiter(req, res, next) : next());
 
 const ALIAS = /^[a-zA-Z0-9_-]{3,30}$/;
+const TOMBSTONE_DAYS = 30;
 const makeCode = () => crypto.randomBytes(5).toString("base64url");
 const isValidUrl = value => typeof value === "string" &&
   validator.isURL(value, { protocols: ["http", "https"], require_protocol: true, require_valid_protocol: true });
 const makeToken = user => jwt.sign({ userId: user._id.toString() }, JWT_SECRET, { expiresIn: "7d" });
-const publicUser = user => ({ id: user._id.toString(), name: user.name, email: user.email });
+const publicUser = user => ({
+  id: user._id.toString(),
+  name: user.name,
+  email: user.email,
+  role: user.role || "user"
+});
 const output = (doc, req) => ({
   code: doc.code,
   shortUrl: `${(process.env.BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "")}/${doc.code}`,
@@ -74,19 +102,128 @@ const output = (doc, req) => ({
   createdAt: doc.createdAt
 });
 
-function requireAuth(req, res, next) {
+function readToken(req) {
   const header = req.get("authorization") || "";
+  if (!header) return null;
   const [scheme, token] = header.split(" ");
-  if (scheme !== "Bearer" || !token) {
-    return res.status(401).json({ message: "Please log in to continue." });
-  }
+  if (scheme !== "Bearer" || !token) throw new Error("INVALID_TOKEN");
+  return jwt.verify(token, JWT_SECRET).userId;
+}
+
+function requireAuth(req, res, next) {
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.userId = payload.userId;
+    const userId = readToken(req);
+    if (!userId) return res.status(401).json({ message: "Please log in to continue." });
+    req.userId = userId;
     next();
   } catch {
     return res.status(401).json({ message: "Your session has expired. Please log in again." });
   }
+}
+
+function optionalAuth(req, res, next) {
+  try {
+    req.userId = readToken(req);
+    next();
+  } catch {
+    return res.status(401).json({ message: "Your session has expired. Please log in again." });
+  }
+}
+
+async function requireAdmin(req, res, next) {
+  try {
+    const user = await User.findById(req.userId).select("role");
+    if (!user || user.role !== "admin") {
+      return res.status(403).json({ message: "Administrator access is required." });
+    }
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+function ownerScope(req, ownerId) {
+  if (req.userId) {
+    const clauses = [{ userId: req.userId }];
+    if (ownerId) clauses.push({ ownerId, userId: { $exists: false } });
+    return { $or: clauses };
+  }
+  return { ownerId, userId: { $exists: false } };
+}
+
+function getClientIp(req) {
+  const raw = String(req.ip || req.socket?.remoteAddress || "").replace(/^::ffff:/, "");
+  return net.isIP(raw) ? raw : "";
+}
+
+async function lookupLocation(ip) {
+  if (!ip || !process.env.IPINFO_TOKEN || ip === "127.0.0.1" || ip === "::1") {
+    return { city: "Unknown", region: "Unknown", country: "Unknown", countryCode: "" };
+  }
+  try {
+    const plan = (process.env.IPINFO_PLAN || "lite").toLowerCase();
+    const endpoint = plan === "core" ? "lookup" : "lite";
+    const url = new URL(`https://api.ipinfo.io/${endpoint}/${encodeURIComponent(ip)}`);
+    url.searchParams.set("token", process.env.IPINFO_TOKEN);
+    const response = await fetch(url, { signal: AbortSignal.timeout(2500) });
+    if (!response.ok) throw new Error(`IPinfo returned ${response.status}`);
+    const data = await response.json();
+    const geo = data.geo || data;
+    return {
+      city: geo.city || "Unknown",
+      region: geo.region || "Unknown",
+      country: geo.country || geo.country_name || "Unknown",
+      countryCode: geo.country_code || ""
+    };
+  } catch (error) {
+    console.warn("Visitor geolocation lookup failed:", error.message);
+    return { city: "Unknown", region: "Unknown", country: "Unknown", countryCode: "" };
+  }
+}
+
+function tombstoneExpiryDate(expiresAt) {
+  return new Date(new Date(expiresAt).getTime() + TOMBSTONE_DAYS * 24 * 60 * 60 * 1000);
+}
+
+async function saveExpiredCode(code, expiresAt) {
+  if (!expiresAt) {
+    await ExpiredCode.deleteOne({ code });
+    return;
+  }
+  await ExpiredCode.updateOne(
+    { code },
+    { $set: { expiresAt, deleteAt: tombstoneExpiryDate(expiresAt) } },
+    { upsert: true }
+  );
+}
+
+async function recordVisit(link, req) {
+  const location = await lookupLocation(getClientIp(req));
+  await LinkVisit.create({ linkId: link._id, code: link.code, ...location });
+}
+
+async function removeExpiredDuplicates(scope, normalizedUrl) {
+  const now = new Date();
+  const expired = await Link.find({
+    ...scope,
+    normalizedUrl,
+    expiresAt: { $ne: null, $lte: now }
+  }).select("_id code expiresAt").lean();
+
+  if (!expired.length) return;
+  await ExpiredCode.bulkWrite(expired.map(link => ({
+    updateOne: {
+      filter: { code: link.code },
+      update: {
+        $set: {
+          expiresAt: link.expiresAt,
+          deleteAt: tombstoneExpiryDate(link.expiresAt)
+        }
+      },
+      upsert: true
+    }
+  })));
+  await Link.deleteMany({ _id: { $in: expired.map(link => link._id) } });
 }
 
 app.get("/api/health", (req, res) => res.json({ status: "ok" }));
@@ -107,10 +244,11 @@ app.post("/api/auth/register", async (req, res, next) => {
     if (await User.exists({ email: normalizedEmail })) {
       return res.status(409).json({ message: "An account with this email already exists." });
     }
+    const configuredAdmin = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+    const role = configuredAdmin && normalizedEmail === configuredAdmin ? "admin" : "user";
     const passwordHash = await bcrypt.hash(password, 12);
-    const user = await User.create({ name: name.trim(), email: normalizedEmail, passwordHash });
-    const token = makeToken(user);
-    return res.status(201).json({ token, user: publicUser(user) });
+    const user = await User.create({ name: name.trim(), email: normalizedEmail, passwordHash, role });
+    return res.status(201).json({ token: makeToken(user), user: publicUser(user) });
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ message: "An account with this email already exists." });
     next(error);
@@ -143,22 +281,18 @@ app.get("/api/auth/me", requireAuth, async (req, res, next) => {
   }
 });
 
+// Anonymous links made in the current browser can be claimed when its owner signs in.
 app.post("/api/links/claim-legacy", requireAuth, async (req, res, next) => {
   try {
     const { ownerId } = req.body;
     if (typeof ownerId !== "string" || ownerId.length < 8 || ownerId.length > 100) {
       return res.status(400).json({ message: "A valid previous browser ID is required." });
     }
-
     const legacyLinks = await Link.find({ ownerId, userId: { $exists: false } }).select("_id normalizedUrl");
     let claimed = 0;
     for (const link of legacyLinks) {
-      const alreadyOwned = await Link.exists({
-        userId: req.userId,
-        normalizedUrl: link.normalizedUrl
-      });
-      if (alreadyOwned) continue;
-
+      const duplicate = await Link.exists({ userId: req.userId, normalizedUrl: link.normalizedUrl });
+      if (duplicate) continue;
       await Link.updateOne(
         { _id: link._id, userId: { $exists: false } },
         { $set: { userId: req.userId }, $unset: { ownerId: "" } }
@@ -171,10 +305,16 @@ app.post("/api/links/claim-legacy", requireAuth, async (req, res, next) => {
   }
 });
 
-app.post("/api/links", requireAuth, async (req, res, next) => {
+// Link creation is intentionally public. Signed-in users get account ownership;
+// anonymous visitors get browser ownership through ownerId.
+app.post("/api/links", optionalAuth, async (req, res, next) => {
   try {
     const { longUrl, customAlias, expiresAt } = req.body;
+    const ownerId = req.body.ownerId;
     if (!isValidUrl(longUrl)) return res.status(400).json({ message: "Enter a valid HTTP or HTTPS URL." });
+    if (!req.userId && (typeof ownerId !== "string" || ownerId.length < 8 || ownerId.length > 100)) {
+      return res.status(400).json({ message: "A valid browser ID is required for anonymous links." });
+    }
     if (expiresAt && (!Number.isFinite(Date.parse(expiresAt)) || new Date(expiresAt) <= new Date())) {
       return res.status(400).json({ message: "Expiration must be a future date." });
     }
@@ -184,52 +324,78 @@ app.post("/api/links", requireAuth, async (req, res, next) => {
 
     const parsed = new URL(longUrl);
     const normalizedUrl = parsed.toString();
-    const duplicate = await Link.findOne({ userId: req.userId, normalizedUrl });
+    const scope = req.userId ? { userId: req.userId } : { ownerId, userId: { $exists: false } };
+    await removeExpiredDuplicates(scope, normalizedUrl);
+    const activeFilter = {
+      ...scope,
+      normalizedUrl,
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }]
+    };
+    const duplicate = await Link.findOne(activeFilter);
     if (duplicate) return res.json({ ...output(duplicate, req), reused: true });
 
-    let code;
-    if (customAlias) {
-      if (await Link.exists({ code: customAlias })) return res.status(409).json({ message: "That alias is already in use." });
-      code = customAlias;
-    } else {
-      for (let i = 0; i < 5; i++) {
-        const candidate = makeCode();
-        if (!await Link.exists({ code: candidate })) { code = candidate; break; }
+    let doc = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      let code = customAlias || makeCode();
+      const codeTaken = await Link.exists({ code }) || await ExpiredCode.exists({ code });
+      if (codeTaken) {
+        if (customAlias) return res.status(409).json({ message: "That alias is already in use." });
+        continue;
       }
-      if (!code) return res.status(503).json({ message: "Could not generate a unique code. Try again." });
+
+      try {
+        doc = await Link.create({
+          code,
+          longUrl: parsed.toString(),
+          normalizedUrl,
+          ...(req.userId ? { userId: req.userId } : { ownerId }),
+          clicks: 0,
+          expiresAt: expiresAt ? new Date(expiresAt) : null
+        });
+        if (doc.expiresAt) await saveExpiredCode(doc.code, doc.expiresAt);
+        break;
+      } catch (error) {
+        if (error.code === 11000) {
+          if (customAlias) return res.status(409).json({ message: "That alias is already in use." });
+          continue;
+        }
+        throw error;
+      }
     }
 
-    try {
-      const doc = await Link.create({
-        code, longUrl: parsed.toString(), normalizedUrl,
-        userId: req.userId, expiresAt: expiresAt ? new Date(expiresAt) : null
-      });
-      return res.status(201).json({ ...output(doc, req), reused: false });
-    } catch (error) {
-      if (error.code === 11000) {
-        const same = await Link.findOne({ userId: req.userId, normalizedUrl });
-        if (same) return res.json({ ...output(same, req), reused: true });
-        if (customAlias) return res.status(409).json({ message: "That alias is already in use." });
-      }
-      throw error;
-    }
+    if (!doc) return res.status(503).json({ message: "Could not generate a unique code. Please try again." });
+    return res.status(201).json({ ...output(doc, req), reused: false });
   } catch (error) {
     next(error);
   }
 });
 
-app.get("/api/links", requireAuth, async (req, res, next) => {
+app.get("/api/links", optionalAuth, async (req, res, next) => {
   try {
-    const docs = await Link.find({ userId: req.userId }).sort({ createdAt: -1 }).lean();
+    const { ownerId } = req.query;
+    let filter;
+    if (req.userId) {
+      const clauses = [{ userId: req.userId }];
+      if (typeof ownerId === "string" && ownerId.length >= 8) {
+        clauses.push({ ownerId, userId: { $exists: false } });
+      }
+      filter = { $or: clauses };
+    } else {
+      if (typeof ownerId !== "string" || ownerId.length < 8) {
+        return res.status(400).json({ message: "A valid browser ID is required to list anonymous links." });
+      }
+      filter = { ownerId, userId: { $exists: false } };
+    }
+    const docs = await Link.find(filter).sort({ createdAt: -1 }).lean();
     res.json(docs.map(doc => output(doc, req)));
   } catch (error) {
     next(error);
   }
 });
 
-app.put("/api/links/:code", requireAuth, async (req, res, next) => {
+app.put("/api/links/:code", optionalAuth, async (req, res, next) => {
   try {
-    const { longUrl, customAlias, expiresAt } = req.body;
+    const { longUrl, customAlias, expiresAt, ownerId } = req.body;
     if (!isValidUrl(longUrl)) return res.status(400).json({ message: "Enter a valid HTTP or HTTPS URL." });
     if (expiresAt && (!Number.isFinite(Date.parse(expiresAt)) || new Date(expiresAt) <= new Date())) {
       return res.status(400).json({ message: "Expiration must be a future date." });
@@ -238,28 +404,40 @@ app.put("/api/links/:code", requireAuth, async (req, res, next) => {
         (typeof customAlias !== "string" || !ALIAS.test(customAlias))) {
       return res.status(400).json({ message: "Alias must be 3–30 letters, numbers, hyphens or underscores." });
     }
+    if (!req.userId && (typeof ownerId !== "string" || ownerId.length < 8 || ownerId.length > 100)) {
+      return res.status(400).json({ message: "A valid browser ID is required." });
+    }
 
-    const existing = await Link.findOne({ code: req.params.code, userId: req.userId });
-    if (!existing) return res.status(404).json({ message: "Link not found." });
+    const existing = await Link.findOne({ code: req.params.code, ...ownerScope(req, ownerId) });
+    if (!existing) return res.status(404).json({ message: "Link not found or you do not own it." });
 
     const parsed = new URL(longUrl);
     const normalizedUrl = parsed.toString();
+    const scope = existing.userId ? { userId: existing.userId } : { ownerId: existing.ownerId, userId: { $exists: false } };
+    await removeExpiredDuplicates(scope, normalizedUrl);
     const duplicate = await Link.findOne({
-      userId: req.userId, normalizedUrl, code: { $ne: existing.code }
+      ...scope,
+      normalizedUrl,
+      code: { $ne: existing.code },
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }]
     });
     if (duplicate) return res.status(409).json({ message: "You already have a short link for this destination." });
 
     let nextCode = existing.code;
     if (customAlias && customAlias !== existing.code) {
-      if (await Link.exists({ code: customAlias })) return res.status(409).json({ message: "That alias is already in use." });
+      if (await Link.exists({ code: customAlias }) || await ExpiredCode.exists({ code: customAlias })) {
+        return res.status(409).json({ message: "That alias is already in use." });
+      }
       nextCode = customAlias;
     }
 
+    if (nextCode !== existing.code) await ExpiredCode.deleteOne({ code: existing.code });
     existing.code = nextCode;
     existing.longUrl = parsed.toString();
     existing.normalizedUrl = normalizedUrl;
     existing.expiresAt = expiresAt ? new Date(expiresAt) : null;
     await existing.save();
+    await saveExpiredCode(existing.code, existing.expiresAt);
     res.json(output(existing, req));
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ message: "That alias is already in use." });
@@ -270,18 +448,83 @@ app.put("/api/links/:code", requireAuth, async (req, res, next) => {
 app.get("/api/links/:code/stats", async (req, res, next) => {
   try {
     const doc = await Link.findOne({ code: req.params.code }).lean();
-    if (!doc) return res.status(404).json({ message: "Short link not found." });
+    if (!doc) {
+      const expired = await ExpiredCode.exists({ code: req.params.code, expiresAt: { $lte: new Date() } });
+      return res.status(expired ? 410 : 404).json({ message: expired ? "This short link has expired." : "Short link not found." });
+    }
     res.json({ ...output(doc, req), isExpired: Boolean(doc.expiresAt && doc.expiresAt <= new Date()) });
   } catch (error) {
     next(error);
   }
 });
 
-app.delete("/api/links/:code", requireAuth, async (req, res, next) => {
+app.delete("/api/links/:code", optionalAuth, async (req, res, next) => {
   try {
-    const deleted = await Link.findOneAndDelete({ code: req.params.code, userId: req.userId });
-    if (!deleted) return res.status(404).json({ message: "Link not found." });
+    const ownerId = req.query.ownerId;
+    if (!req.userId && (typeof ownerId !== "string" || ownerId.length < 8)) {
+      return res.status(400).json({ message: "A valid browser ID is required." });
+    }
+    const deleted = await Link.findOneAndDelete({ code: req.params.code, ...ownerScope(req, ownerId) });
+    if (!deleted) return res.status(404).json({ message: "Link not found or you do not own it." });
+    await ExpiredCode.deleteOne({ code: req.params.code });
     res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/admin/overview", requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const now = new Date();
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const activeFilter = { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] };
+    const [totalLinks, totalUsers, topDocs, visitCount, dailyRows, locationRows] = await Promise.all([
+      Link.countDocuments(activeFilter),
+      User.countDocuments(),
+      Link.find(activeFilter).sort({ clicks: -1, createdAt: -1 }).limit(10).populate("userId", "name email").lean(),
+      LinkVisit.countDocuments({ createdAt: { $gte: thirtyDaysAgo } }),
+      LinkVisit.aggregate([
+        { $match: { createdAt: { $gte: thirtyDaysAgo } } },
+        { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, visits: { $sum: 1 } } },
+        { $sort: { _id: 1 } }
+      ]),
+      LinkVisit.aggregate([
+        { $match: { createdAt: { $gte: thirtyDaysAgo }, country: { $ne: "Unknown" } } },
+        { $group: { _id: "$country", countryCode: { $first: "$countryCode" }, visits: { $sum: 1 } } },
+        { $sort: { visits: -1 } },
+        { $limit: 10 }
+      ])
+    ]);
+
+    const dailyMap = new Map(dailyRows.map(row => [row._id, row.visits]));
+    const dailyVisits = [];
+    for (let offset = 29; offset >= 0; offset--) {
+      const date = new Date(now.getTime() - offset * 24 * 60 * 60 * 1000);
+      const key = date.toISOString().slice(0, 10);
+      dailyVisits.push({ date: key, visits: dailyMap.get(key) || 0 });
+    }
+
+    const topLinks = topDocs.map(doc => ({
+      ...output(doc, req),
+      owner: doc.userId ? { name: doc.userId.name, email: doc.userId.email } : { name: "Anonymous visitor", email: "" }
+    }));
+
+    res.json({
+      summary: {
+        totalLinks,
+        totalUsers,
+        visitsLast30Days: visitCount,
+        averageDailyVisits: Number((visitCount / 30).toFixed(1))
+      },
+      topLinks,
+      dailyVisits,
+      locations: locationRows.map(row => ({
+        country: row._id,
+        countryCode: row.countryCode || "",
+        visits: row.visits
+      })),
+      geolocationEnabled: Boolean(process.env.IPINFO_TOKEN)
+    });
   } catch (error) {
     next(error);
   }
@@ -289,15 +532,18 @@ app.delete("/api/links/:code", requireAuth, async (req, res, next) => {
 
 app.get("/:code", async (req, res, next) => {
   try {
+    const now = new Date();
     const doc = await Link.findOneAndUpdate(
-      { code: req.params.code, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] },
-      { $inc: { clicks: 1 } }, { new: true }
+      { code: req.params.code, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
+      { $inc: { clicks: 1 } },
+      { new: true }
     );
     if (!doc) {
-      const expired = await Link.exists({ code: req.params.code, expiresAt: { $ne: null, $lte: new Date() } });
+      const expired = await ExpiredCode.exists({ code: req.params.code, expiresAt: { $lte: now } });
       return res.status(expired ? 410 : 404).send(expired ? "This short link has expired." : "Short link not found.");
     }
-    res.redirect(302, doc.longUrl);
+    void recordVisit(doc, req).catch(error => console.error("Could not record visit:", error.message));
+    return res.redirect(302, doc.longUrl);
   } catch (error) {
     next(error);
   }
@@ -312,9 +558,35 @@ app.use((error, req, res, next) => {
 const port = process.env.PORT || 5000;
 mongoose.connect(process.env.MONGODB_URI)
   .then(async () => {
-    // Remove the unique index from the old browser-owner model. New links use userId instead.
+    // Drop the former unique indexes; duplicates are checked only among active links per owner.
     await Link.collection.dropIndex("ownerId_1_normalizedUrl_1").catch(() => {});
+    await Link.collection.dropIndex("userId_1_normalizedUrl_1").catch(() => {});
     await Link.syncIndexes();
+    await ExpiredCode.syncIndexes();
+    await LinkVisit.syncIndexes();
+
+    // Preserve 410 responses for links created before this expiry-cleanup implementation.
+    const oldExpiringLinks = await Link.find({ expiresAt: { $type: "date" } }).select("code expiresAt").lean();
+    if (oldExpiringLinks.length) {
+      await ExpiredCode.bulkWrite(oldExpiringLinks.map(link => ({
+        updateOne: {
+          filter: { code: link.code },
+          update: {
+            $set: {
+              expiresAt: link.expiresAt,
+              deleteAt: tombstoneExpiryDate(link.expiresAt)
+            }
+          },
+          upsert: true
+        }
+      })));
+    }
+
+    const adminEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+    if (adminEmail) {
+      await User.updateOne({ email: adminEmail }, { $set: { role: "admin" } });
+    }
+
     app.listen(port, () => console.log(`Shortly API listening on ${port}`));
   })
   .catch(error => {
