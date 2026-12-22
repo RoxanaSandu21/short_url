@@ -217,7 +217,7 @@ async function removeExpiredDuplicates(scope, normalizedUrl) {
     ...scope,
     normalizedUrl,
     expiresAt: { $ne: null, $lte: now }
-  }).select("_id code expiresAt").lean();
+  }).select("_id code expiresAt longUrl clicks createdAt").lean();
 
   if (!expired.length) return;
   await ExpiredCode.bulkWrite(expired.map(link => ({
@@ -599,7 +599,7 @@ mongoose.connect(process.env.MONGODB_URI)
     await LinkVisit.syncIndexes();
 
     // Preserve 410 responses before creating the TTL index that removes expired links.
-    const oldExpiringLinks = await Link.find({ expiresAt: { $type: "date" } }).select("code expiresAt").lean();
+    const oldExpiringLinks = await Link.find({ expiresAt: { $type: "date" } }).select("code expiresAt longUrl clicks createdAt").lean();
     if (oldExpiringLinks.length) {
       await ExpiredCode.bulkWrite(oldExpiringLinks.map(link => ({
         updateOne: {
