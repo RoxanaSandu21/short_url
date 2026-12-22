@@ -1,4 +1,4 @@
-const CACHE_NAME = "shortly-shell-v1";
+const CACHE_NAME = "shortly-shell-v2";
 const APP_SHELL = ["/", "/index.html"];
 
 self.addEventListener("install", event => {
@@ -47,15 +47,29 @@ self.addEventListener("fetch", event => {
     return;
   }
 
-  // Cache same-origin app assets after the first successful online request.
-  event.respondWith(
-    caches.match(request).then(async cached => {
-      if (cached) return cached;
+  // Network-first keeps fingerprinted Vite assets in sync with the current build.
+  // Previously cached versions are used only when the network is unavailable.
+  event.respondWith((async () => {
+    const cached = await caches.match(request);
+
+    try {
       const response = await fetch(request);
       if (response.ok && response.type === "basic") {
-        await caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(request, response.clone());
       }
       return response;
-    })
-  );
+    } catch {
+      if (cached) return cached;
+
+      const contentType = request.destination === "style"
+        ? "text/css; charset=utf-8"
+        : "text/plain; charset=utf-8";
+
+      return new Response("This app asset is not cached and the network request failed. Reconnect and reload Shortly.", {
+        status: 503,
+        headers: { "Content-Type": contentType }
+      });
+    }
+  })());
 });
