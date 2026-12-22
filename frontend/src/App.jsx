@@ -305,7 +305,11 @@ function MyLinks({ user }) {
   }
 
   async function remove(code) {
-    if (!window.confirm("Delete this short link? This cannot be undone.")) return;
+    const selected = links.find(item => item.code === code);
+    const message = selected?.isShared
+      ? "This short link is shared with other users. Deleting it will remove it for everyone who uses it. Continue?"
+      : "Delete this short link? This cannot be undone.";
+    if (!window.confirm(message)) return;
     try {
       await api.remove(code);
       setLinks(old => old.filter(item => item.code !== code));
@@ -333,7 +337,7 @@ function MyLinks({ user }) {
         <div className="divide-y divide-slate-100">{links.map(item => (
           <article key={item.code} className="p-5 sm:px-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 flex-1"><Link to={`/${item.code}/stats`} className="break-all font-bold text-indigo-700 hover:underline">{item.shortUrl}</Link><p className="mt-1 break-all text-sm text-slate-500">{item.longUrl}</p><p className="mt-2 text-xs text-slate-400">{item.clicks} visits · Created {new Date(item.createdAt).toLocaleDateString()}{item.expiresAt ? " · Expires " + new Date(item.expiresAt).toLocaleDateString() : ""}</p></div>
+              <div className="min-w-0 flex-1"><Link to={`/${item.code}/stats`} className="break-all font-bold text-indigo-700 hover:underline">{item.shortUrl}</Link><p className="mt-1 break-all text-sm text-slate-500">{item.longUrl}</p>{item.isShared && <p className="mt-1 text-xs font-semibold text-amber-700">Shared short link · Editing or deleting it affects everyone using this code.</p>}<p className="mt-2 text-xs text-slate-400">{item.clicks} visits · Created {new Date(item.createdAt).toLocaleDateString()}{item.expiresAt ? " · Expires " + new Date(item.expiresAt).toLocaleDateString() : ""}</p></div>
               <div className="flex items-center gap-2">
                 <button onClick={() => copy(item)} className="inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-semibold text-slate-600"><Copy size={14}/>{copied === item.code ? "Copied" : "Copy"}</button>
                 <Link to={`/${item.code}/stats`} aria-label="Statistics" className="grid h-9 w-9 place-items-center rounded-lg border text-slate-600"><ExternalLink size={15}/></Link>
