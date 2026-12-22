@@ -244,10 +244,10 @@ app.post("/api/auth/register", async (req, res, next) => {
     if (await User.exists({ email: normalizedEmail })) {
       return res.status(409).json({ message: "An account with this email already exists." });
     }
-    const configuredAdmin = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
-    const role = configuredAdmin && normalizedEmail === configuredAdmin ? "admin" : "user";
     const passwordHash = await bcrypt.hash(password, 12);
-    const user = await User.create({ name: name.trim(), email: normalizedEmail, passwordHash, role });
+    // Public registration never grants admin rights. ADMIN_EMAIL only promotes
+    // an already-existing account during server startup.
+    const user = await User.create({ name: name.trim(), email: normalizedEmail, passwordHash, role: "user" });
     return res.status(201).json({ token: makeToken(user), user: publicUser(user) });
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ message: "An account with this email already exists." });
@@ -561,11 +561,10 @@ mongoose.connect(process.env.MONGODB_URI)
     // Drop the former unique indexes; duplicates are checked only among active links per owner.
     await Link.collection.dropIndex("ownerId_1_normalizedUrl_1").catch(() => {});
     await Link.collection.dropIndex("userId_1_normalizedUrl_1").catch(() => {});
-    await Link.syncIndexes();
     await ExpiredCode.syncIndexes();
     await LinkVisit.syncIndexes();
 
-    // Preserve 410 responses for links created before this expiry-cleanup implementation.
+    // Preserve 410 responses before creating the TTL index that removes expired links.
     const oldExpiringLinks = await Link.find({ expiresAt: { $type: "date" } }).select("code expiresAt").lean();
     if (oldExpiringLinks.length) {
       await ExpiredCode.bulkWrite(oldExpiringLinks.map(link => ({
@@ -582,11 +581,14 @@ mongoose.connect(process.env.MONGODB_URI)
       })));
     }
 
+    // Promote exactly the configured existing account; never grant admin by signup order.
     const adminEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
     if (adminEmail) {
+      await User.updateMany({ role: "admin", email: { $ne: adminEmail } }, { $set: { role: "user" } });
       await User.updateOne({ email: adminEmail }, { $set: { role: "admin" } });
     }
 
+    await Link.syncIndexes();
     app.listen(port, () => console.log(`Shortly API listening on ${port}`));
   })
   .catch(error => {
