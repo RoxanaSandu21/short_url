@@ -1,13 +1,10 @@
 import { ALIAS, isValidUrl, makeCode, normalizeUrl } from "./urlService.js";
 import AppError from "../errors/AppError.js";
 import { createLinkPresenter } from "./linkPresenter.js";
+import { tombstoneExpiryDate } from "../utils/expiration.js";
 
 const TOMBSTONE_DAYS = 30;
 const OWNER_ID_PATTERN = /^[\s\S]{8,100}$/;
-
-export function tombstoneExpiryDate(expiresAt) {
-  return new Date(new Date(expiresAt).getTime() + TOMBSTONE_DAYS * 24 * 60 * 60 * 1000);
-}
 
 function safeBody(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -124,6 +121,9 @@ export function createLinkService({
       if (error.code !== 11000) throw error;
       const winner = await links.findActiveByDedupeKey(normalizedUrl, now());
       if (!winner) throw error;
+      if (!winner._id.equals(link._id)) {
+        return findOrShareExistingLink(normalizedUrl, actor);
+      }
       link = winner;
     }
 
