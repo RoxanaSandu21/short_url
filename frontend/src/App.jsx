@@ -286,7 +286,7 @@ function MyLinks({ user }) {
 
   useEffect(() => {
     api.list().then(setLinks).catch(err => setError(err.message)).finally(() => setLoading(false));
-  }, []);
+  }, [user?.id]);
 
   async function copy(item) {
     await navigator.clipboard.writeText(item.shortUrl);
