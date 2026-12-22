@@ -31,8 +31,9 @@ self.addEventListener("fetch", event => {
       fetch(request).then(response => {
         // Never cache a destination reached through a short-link redirect.
         if (response.ok && !response.redirected && response.url.startsWith(self.location.origin)) {
-          const copy = response.clone();
-          event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put("/index.html", copy)));
+          return caches.open(CACHE_NAME).then(cache =>
+            cache.put("/index.html", response.clone()).then(() => response)
+          );
         }
         return response;
       }).catch(async () => {
@@ -52,8 +53,7 @@ self.addEventListener("fetch", event => {
       if (cached) return cached;
       const response = await fetch(request);
       if (response.ok && response.type === "basic") {
-        const copy = response.clone();
-        event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(request, copy)));
+        await caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
       }
       return response;
     })
