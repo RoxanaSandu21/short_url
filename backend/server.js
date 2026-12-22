@@ -37,7 +37,7 @@ mongoose.connect(process.env.MONGODB_URI, { autoIndex: false })
       );
     }
 
-    app.listen(port, () => console.log(`Shortly API listening on ${port}`));
+    app.listen(port, "0.0.0.0", () => console.log(`Shortly API listening on ${port}`));
 
     if (process.env.URLHAUS_HOSTFILE_URL) {
       const intervalMs = Math.max(
