@@ -173,6 +173,18 @@ function Home({ user, online }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    function handleLinksUpdated(event) {
+      const match = event.detail?.links?.find(item => item.pendingId === result?.id);
+      if (!match) return;
+      const { pendingId, ...link } = match;
+      setResult(link);
+    }
+
+    window.addEventListener(LINKS_UPDATED, handleLinksUpdated);
+    return () => window.removeEventListener(LINKS_UPDATED, handleLinksUpdated);
+  }, [result?.id]);
+
   async function submit(event) {
     event.preventDefault();
     setError("");
@@ -188,12 +200,12 @@ function Home({ user, online }) {
     } catch (err) {
       if (isNetworkError(err)) {
         try {
-          await savePendingRequest({
+          const pending = await savePendingRequest({
             id: crypto.randomUUID(),
             scopeKey: offlineScopeKey(user),
             ...requestData
           });
-          setResult({ pending: true, longUrl: requestData.longUrl });
+          setResult({ pending: true, id: pending.id, longUrl: requestData.longUrl });
           setError("");
         } catch (storageError) {
           setError(storageError.message || "Could not save this request for offline synchronization.");
@@ -343,6 +355,9 @@ function MyLinks({ user, online }) {
 
   useEffect(() => {
     let active = true;
+    setLinks([]);
+    setPending([]);
+    setOfflineNotice(false);
 
     async function refreshPending() {
       try {
