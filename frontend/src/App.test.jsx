@@ -84,7 +84,7 @@ describe("Shortly application", () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
     renderApp();
     expect(await screen.findByText(/you're offline/i)).toBeInTheDocument();
-    expect(screen.getByText(/synchronized when the server is reachable again/i)).toBeInTheDocument();
+    expect(screen.getByText(/synchronized when the server is reachable/i)).toBeInTheDocument();
   });
 
   it("marks invalid URL text as invalid before submission", async () => {
