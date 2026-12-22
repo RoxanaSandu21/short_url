@@ -749,4 +749,5 @@ app.use(errorHandler);
 
 
 export { refreshUrlhausBlocklist };
+export const getBlockedDomainCount = () => blockedDomains.size;
 export default app;

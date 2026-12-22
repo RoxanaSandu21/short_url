@@ -1,6 +1,6 @@
 import "dotenv/config";
 import mongoose from "mongoose";
-import app, { refreshUrlhausBlocklist, tombstoneExpiryDate } from "./app.js";
+import app, { refreshUrlhausBlocklist, tombstoneExpiryDate, getBlockedDomainCount } from "./app.js";
 import { User, Link, ExpiredCode, LinkVisit } from "./models/index.js";
 
 if (!process.env.JWT_SECRET) {
@@ -57,7 +57,7 @@ mongoose.connect(process.env.MONGODB_URI, { autoIndex: false })
     if (process.env.URLHAUS_HOSTFILE_URL) {
       await refreshUrlhausBlocklist();
     } else {
-      console.log(`Curated malicious-domain blocklist loaded: ${blockedDomains.size} domains. Configure URLHAUS_HOSTFILE_URL to enable feed updates.`);
+      console.log(`Curated malicious-domain blocklist loaded: ${getBlockedDomainCount()} domains. Configure URLHAUS_HOSTFILE_URL to enable feed updates.`);
     }
 
     app.listen(port, () => console.log(`Shortly API listening on ${port}`));
