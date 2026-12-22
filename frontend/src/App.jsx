@@ -29,6 +29,7 @@ const api = {
   register: data => request("/api/auth/register", { method: "POST", body: JSON.stringify(data) }),
   login: data => request("/api/auth/login", { method: "POST", body: JSON.stringify(data) }),
   me: () => request("/api/auth/me"),
+  claimLegacy: ownerId => request("/api/links/claim-legacy", { method: "POST", body: JSON.stringify({ ownerId }) }),
   create: data => request("/api/links", { method: "POST", body: JSON.stringify(data) }),
   list: () => request("/api/links"),
   stats: code => request("/api/links/" + encodeURIComponent(code) + "/stats"),
@@ -191,7 +192,7 @@ function AuthPage({ mode, onAuthenticated }) {
       const result = isRegister
         ? await api.register({ name: name.trim(), email: email.trim(), password })
         : await api.login({ email: email.trim(), password });
-      onAuthenticated(result);
+      await onAuthenticated(result);
       navigate("/my-links", { replace: true });
     } catch (err) {
       setError(err.message);
@@ -380,9 +381,18 @@ export default function App() {
       .finally(() => setCheckingSession(false));
   }, []);
 
-  function handleAuthenticated(result) {
+  async function handleAuthenticated(result) {
     localStorage.setItem(TOKEN_KEY, result.token);
     setUser(result.user);
+    const previousBrowserId = localStorage.getItem("shortly-owner-id");
+    if (previousBrowserId) {
+      try {
+        await api.claimLegacy(previousBrowserId);
+        localStorage.removeItem("shortly-owner-id");
+      } catch (error) {
+        console.warn("Could not import previous browser links:", error.message);
+      }
+    }
   }
 
   function logout() {
