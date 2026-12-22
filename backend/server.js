@@ -32,7 +32,7 @@ const linkSchema = new mongoose.Schema({
   code: { type: String, required: true, unique: true },
   longUrl: { type: String, required: true },
   normalizedUrl: { type: String, required: true },
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: false, default: null },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: false },
   ownerId: { type: String, select: false },
   clicks: { type: Number, default: 0, min: 0 },
   expiresAt: { type: Date, default: null }
