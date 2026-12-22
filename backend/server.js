@@ -46,7 +46,10 @@ const Link = mongoose.model("Link", linkSchema);
 const expiredCodeSchema = new mongoose.Schema({
   code: { type: String, required: true, unique: true },
   expiresAt: { type: Date, required: true },
-  deleteAt: { type: Date, required: true }
+  deleteAt: { type: Date, required: true },
+  longUrl: { type: String, default: "" },
+  clicks: { type: Number, default: 0 },
+  linkCreatedAt: { type: Date, default: null }
 }, { timestamps: true });
 expiredCodeSchema.index({ deleteAt: 1 }, { expireAfterSeconds: 0 });
 const ExpiredCode = mongoose.model("ExpiredCode", expiredCodeSchema);
@@ -185,14 +188,20 @@ function tombstoneExpiryDate(expiresAt) {
   return new Date(new Date(expiresAt).getTime() + TOMBSTONE_DAYS * 24 * 60 * 60 * 1000);
 }
 
-async function saveExpiredCode(code, expiresAt) {
+async function saveExpiredCode(code, expiresAt, linkData = {}) {
   if (!expiresAt) {
     await ExpiredCode.deleteOne({ code });
     return;
   }
   await ExpiredCode.updateOne(
     { code },
-    { $set: { expiresAt, deleteAt: tombstoneExpiryDate(expiresAt) } },
+    {
+      $set: {
+        expiresAt,
+        deleteAt: tombstoneExpiryDate(expiresAt),
+        ...linkData
+      }
+    },
     { upsert: true }
   );
 }
@@ -217,7 +226,10 @@ async function removeExpiredDuplicates(scope, normalizedUrl) {
       update: {
         $set: {
           expiresAt: link.expiresAt,
-          deleteAt: tombstoneExpiryDate(link.expiresAt)
+          deleteAt: tombstoneExpiryDate(link.expiresAt),
+          longUrl: link.longUrl,
+          clicks: link.clicks || 0,
+          linkCreatedAt: link.createdAt || null
         }
       },
       upsert: true
@@ -352,7 +364,13 @@ app.post("/api/links", optionalAuth, async (req, res, next) => {
           clicks: 0,
           expiresAt: expiresAt ? new Date(expiresAt) : null
         });
-        if (doc.expiresAt) await saveExpiredCode(doc.code, doc.expiresAt);
+        if (doc.expiresAt) {
+          await saveExpiredCode(doc.code, doc.expiresAt, {
+            longUrl: doc.longUrl,
+            clicks: doc.clicks,
+            linkCreatedAt: doc.createdAt
+          });
+        }
         break;
       } catch (error) {
         if (error.code === 11000) {
@@ -437,7 +455,11 @@ app.put("/api/links/:code", optionalAuth, async (req, res, next) => {
     existing.normalizedUrl = normalizedUrl;
     existing.expiresAt = expiresAt ? new Date(expiresAt) : null;
     await existing.save();
-    await saveExpiredCode(existing.code, existing.expiresAt);
+    await saveExpiredCode(existing.code, existing.expiresAt, {
+      longUrl: existing.longUrl,
+      clicks: existing.clicks,
+      linkCreatedAt: existing.createdAt
+    });
     res.json(output(existing, req));
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ message: "That alias is already in use." });
@@ -449,8 +471,20 @@ app.get("/api/links/:code/stats", async (req, res, next) => {
   try {
     const doc = await Link.findOne({ code: req.params.code }).lean();
     if (!doc) {
-      const expired = await ExpiredCode.exists({ code: req.params.code, expiresAt: { $lte: new Date() } });
-      return res.status(expired ? 410 : 404).json({ message: expired ? "This short link has expired." : "Short link not found." });
+      const expired = await ExpiredCode.findOne({
+        code: req.params.code,
+        expiresAt: { $lte: new Date() }
+      }).lean();
+      if (!expired) return res.status(404).json({ message: "Short link not found." });
+      return res.json({
+        code: expired.code,
+        shortUrl: `${(process.env.BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "")}/${expired.code}`,
+        longUrl: expired.longUrl,
+        clicks: expired.clicks || 0,
+        expiresAt: expired.expiresAt,
+        createdAt: expired.linkCreatedAt || expired.createdAt,
+        isExpired: true
+      });
     }
     res.json({ ...output(doc, req), isExpired: Boolean(doc.expiresAt && doc.expiresAt <= new Date()) });
   } catch (error) {
@@ -573,7 +607,10 @@ mongoose.connect(process.env.MONGODB_URI)
           update: {
             $set: {
               expiresAt: link.expiresAt,
-              deleteAt: tombstoneExpiryDate(link.expiresAt)
+              deleteAt: tombstoneExpiryDate(link.expiresAt),
+              longUrl: link.longUrl,
+              clicks: link.clicks || 0,
+              linkCreatedAt: link.createdAt || null
             }
           },
           upsert: true
