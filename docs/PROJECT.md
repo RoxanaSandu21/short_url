@@ -124,10 +124,13 @@ Never put backend secrets in a `VITE_` variable or commit real `.env` files.
 
 ## 7. Hosting
 
-- Frontend: Netlify, base directory `frontend/`, build command `npm run build`, publish directory `dist/`.
-- Backend: Render Web Service, root `backend/`, build command `npm install`, start command `npm start`.
-- Database: MongoDB Atlas.
-- Set `VITE_API_URL` to the Render API origin, and set backend `CLIENT_URL` to the public Netlify origin.
+- Backend: Render Web Service connected to this repository's `main` branch, root directory `backend`, Node.js `24.24.0`, build command `npm ci`, start command `npm start`, and health-check path `/api/health`.
+- Frontend: Netlify connected to this repository's `main` branch, base directory `frontend`, build command `npm run build`, and publish directory `dist`. The Netlify configuration includes the SPA fallback needed by React Router.
+- Database: MongoDB Atlas. Add the Render service's outbound IP ranges to the Atlas IP access list where practical. Avoid `0.0.0.0/0` unless necessary for a temporary student deployment; it permits connections from any IP and should be paired with a strong, unique database password.
+- Set Render environment variables `MONGODB_URI`, `JWT_SECRET`, `NODE_VERSION=24.24.0`, `NODE_ENV=production`, `BASE_URL` (the Render service's public origin), and `CLIENT_URL` (the Netlify site's exact origin). Add `ADMIN_EMAIL` after registering the intended administrator account, then redeploy.
+- Set Netlify's `VITE_API_URL` to the Render service's public origin, without a trailing slash. After the Netlify site is created, update Render's `CLIENT_URL` to the Netlify origin and redeploy the backend.
+- Render provides `PORT` automatically. Do not hard-code it in the production environment.
+- Verify `https://<render-service>.onrender.com/api/health` returns HTTP 200 before testing the frontend.
 
 ## 8. Testing
 
