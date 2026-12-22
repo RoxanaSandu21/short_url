@@ -28,7 +28,7 @@ Passwords are hashed with bcryptjs. Protected endpoints require an `Authorizatio
 - `DELETE /api/links/:code` — delete a link (owner only).
 - `GET /:code` — atomic hit increment and HTTP 302 redirect (410 if expired).
 
-Each link is associated with a MongoDB user ID. Ownership is checked by the backend on every list, update and delete operation. Existing links created before accounts were added will continue to redirect, but they are not automatically assigned to a new account.
+Each link is associated with a MongoDB user ID. Ownership is checked by the backend on every list, update and delete operation. When a user signs in from the browser that previously created links, the app attempts to transfer those links to the account using that browser's existing random owner ID. Links from other browsers are not automatically transferred, but they continue to redirect.
 
 ## Deployment
 
