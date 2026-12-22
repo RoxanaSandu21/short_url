@@ -1,4 +1,4 @@
-import { tombstoneExpiryDate } from "./linkService.js";
+import { tombstoneExpiryDate } from "../utils/expiration.js";
 
 export async function initializeDatabase({ users, links, expiredCodes, visits, adminEmail = "" }) {
   await users.syncIndexes();
