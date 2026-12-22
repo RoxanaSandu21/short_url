@@ -26,6 +26,9 @@ jobs:
         run: npm install
       - name: Check backend JavaScript syntax
         run: node --check backend/server.js
+      - name: Run backend unit tests
+        working-directory: backend
+        run: npm test
 
   frontend:
     runs-on: ubuntu-latest
