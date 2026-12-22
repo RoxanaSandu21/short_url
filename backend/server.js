@@ -34,11 +34,15 @@ const linkSchema = new mongoose.Schema({
   normalizedUrl: { type: String, required: true },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: false },
   ownerId: { type: String, select: false },
+  // One canonical active short link per normalized destination, regardless of owner.
+  dedupeKey: { type: String, select: false },
+  // Additional accounts/browsers that have used the globally shared short link.
+  sharedUserIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+  sharedOwnerIds: [{ type: String }],
   clicks: { type: Number, default: 0, min: 0 },
   expiresAt: { type: Date, default: null }
 }, { timestamps: true });
-linkSchema.index({ userId: 1, normalizedUrl: 1 });
-linkSchema.index({ ownerId: 1, normalizedUrl: 1 });
+linkSchema.index({ dedupeKey: 1 }, { unique: true, sparse: true });
 linkSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 const Link = mongoose.model("Link", linkSchema);
 
@@ -96,10 +100,15 @@ const publicUser = user => ({
   email: user.email,
   role: user.role || "user"
 });
-const output = (doc, req) => ({
+const output = (doc, req, ownerId = "") => ({
   code: doc.code,
   shortUrl: `${(process.env.BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "")}/${doc.code}`,
   longUrl: doc.longUrl,
+  isShared: Boolean(doc.sharedUserIds?.length || doc.sharedOwnerIds?.length),
+  canManage: Boolean(
+    (req.userId && doc.userId?.toString() === req.userId) ||
+    (!doc.userId && ownerId && doc.ownerId === ownerId)
+  ),
   clicks: doc.clicks,
   expiresAt: doc.expiresAt,
   createdAt: doc.createdAt
@@ -145,6 +154,8 @@ async function requireAdmin(req, res, next) {
   }
 }
 
+// Management is reserved for the original owner. Sharing a destination grants
+// visibility, not permission to change or delete another person's short link.
 function ownerScope(req, ownerId) {
   if (req.userId) {
     const clauses = [{ userId: req.userId }];
@@ -152,6 +163,28 @@ function ownerScope(req, ownerId) {
     return { $or: clauses };
   }
   return { ownerId, userId: { $exists: false } };
+}
+
+function visibleScope(req, ownerId) {
+  if (req.userId) {
+    const clauses = [
+      { userId: req.userId },
+      { sharedUserIds: req.userId }
+    ];
+    if (ownerId) {
+      clauses.push(
+        { ownerId, userId: { $exists: false } },
+        { sharedOwnerIds: ownerId }
+      );
+    }
+    return { $or: clauses };
+  }
+  return {
+    $or: [
+      { ownerId, userId: { $exists: false } },
+      { sharedOwnerIds: ownerId }
+    ]
+  };
 }
 
 function getClientIp(req) {
@@ -238,6 +271,43 @@ async function removeExpiredDuplicates(scope, normalizedUrl) {
   await Link.deleteMany({ _id: { $in: expired.map(link => link._id) } });
 }
 
+// Reuse the canonical active link globally and grant the current account/browser
+// access to it. The sparse unique dedupeKey index also protects concurrent creates.
+async function findOrShareExistingLink(normalizedUrl, req, ownerId) {
+  const active = {
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }]
+  };
+  let link = await Link.findOne({ dedupeKey: normalizedUrl, ...active }).select("+ownerId");
+  if (!link) {
+    link = await Link.findOne({ normalizedUrl, ...active })
+      .sort({ createdAt: 1 })
+      .select("+ownerId");
+  }
+  if (!link) return null;
+
+  const update = { $set: { dedupeKey: normalizedUrl } };
+  if (req.userId) {
+    if (link.userId?.toString() !== req.userId) {
+      update.$addToSet = { sharedUserIds: req.userId };
+    }
+  } else if (link.userId || link.ownerId !== ownerId) {
+    update.$addToSet = { sharedOwnerIds: ownerId };
+  }
+
+  try {
+    await Link.updateOne({ _id: link._id }, update);
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    const winner = await Link.findOne({ dedupeKey: normalizedUrl, ...active }).select("+ownerId");
+    if (!winner) throw error;
+    if (!winner._id.equals(link._id)) {
+      return findOrShareExistingLink(normalizedUrl, req, ownerId);
+    }
+  }
+
+  return (await Link.findById(link._id).select("+ownerId")) || link;
+}
+
 app.get("/api/health", (req, res) => res.json({ status: "ok" }));
 
 app.post("/api/auth/register", async (req, res, next) => {
@@ -303,7 +373,10 @@ app.post("/api/links/claim-legacy", requireAuth, async (req, res, next) => {
     const legacyLinks = await Link.find({ ownerId, userId: { $exists: false } }).select("_id normalizedUrl");
     let claimed = 0;
     for (const link of legacyLinks) {
-      const duplicate = await Link.exists({ userId: req.userId, normalizedUrl: link.normalizedUrl });
+      const duplicate = await Link.exists({
+        normalizedUrl: link.normalizedUrl,
+        $or: [{ userId: req.userId }, { sharedUserIds: req.userId }]
+      });
       if (duplicate) continue;
       await Link.updateOne(
         { _id: link._id, userId: { $exists: false } },
@@ -336,15 +409,9 @@ app.post("/api/links", optionalAuth, async (req, res, next) => {
 
     const parsed = new URL(longUrl);
     const normalizedUrl = parsed.toString();
-    const scope = req.userId ? { userId: req.userId } : { ownerId, userId: { $exists: false } };
-    await removeExpiredDuplicates(scope, normalizedUrl);
-    const activeFilter = {
-      ...scope,
-      normalizedUrl,
-      $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }]
-    };
-    const duplicate = await Link.findOne(activeFilter);
-    if (duplicate) return res.json({ ...output(duplicate, req), reused: true });
+    await removeExpiredDuplicates({}, normalizedUrl);
+    const duplicate = await findOrShareExistingLink(normalizedUrl, req, ownerId);
+    if (duplicate) return res.json({ ...output(duplicate, req, ownerId), reused: true });
 
     let doc = null;
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -360,6 +427,7 @@ app.post("/api/links", optionalAuth, async (req, res, next) => {
           code,
           longUrl: parsed.toString(),
           normalizedUrl,
+          dedupeKey: normalizedUrl,
           ...(req.userId ? { userId: req.userId } : { ownerId }),
           clicks: 0,
           expiresAt: expiresAt ? new Date(expiresAt) : null
@@ -374,6 +442,9 @@ app.post("/api/links", optionalAuth, async (req, res, next) => {
         break;
       } catch (error) {
         if (error.code === 11000) {
+          // A parallel request may have created this destination first.
+          const winner = await findOrShareExistingLink(normalizedUrl, req, ownerId);
+          if (winner) return res.json({ ...output(winner, req, ownerId), reused: true });
           if (customAlias) return res.status(409).json({ message: "That alias is already in use." });
           continue;
         }
@@ -382,7 +453,7 @@ app.post("/api/links", optionalAuth, async (req, res, next) => {
     }
 
     if (!doc) return res.status(503).json({ message: "Could not generate a unique code. Please try again." });
-    return res.status(201).json({ ...output(doc, req), reused: false });
+    return res.status(201).json({ ...output(doc, req, ownerId), reused: false });
   } catch (error) {
     next(error);
   }
@@ -391,21 +462,14 @@ app.post("/api/links", optionalAuth, async (req, res, next) => {
 app.get("/api/links", optionalAuth, async (req, res, next) => {
   try {
     const { ownerId } = req.query;
-    let filter;
-    if (req.userId) {
-      const clauses = [{ userId: req.userId }];
-      if (typeof ownerId === "string" && ownerId.length >= 8) {
-        clauses.push({ ownerId, userId: { $exists: false } });
-      }
-      filter = { $or: clauses };
-    } else {
-      if (typeof ownerId !== "string" || ownerId.length < 8) {
-        return res.status(400).json({ message: "A valid browser ID is required to list anonymous links." });
-      }
-      filter = { ownerId, userId: { $exists: false } };
+    if (!req.userId && (typeof ownerId !== "string" || ownerId.length < 8)) {
+      return res.status(400).json({ message: "A valid browser ID is required to list anonymous links." });
     }
-    const docs = await Link.find(filter).sort({ createdAt: -1 }).lean();
-    res.json(docs.map(doc => output(doc, req)));
+    const docs = await Link.find(visibleScope(req, ownerId))
+      .select("+ownerId")
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json(docs.map(doc => output(doc, req, ownerId)));
   } catch (error) {
     next(error);
   }
@@ -426,20 +490,20 @@ app.put("/api/links/:code", optionalAuth, async (req, res, next) => {
       return res.status(400).json({ message: "A valid browser ID is required." });
     }
 
-    const existing = await Link.findOne({ code: req.params.code, ...ownerScope(req, ownerId) });
+    const existing = await Link.findOne({ code: req.params.code, ...ownerScope(req, ownerId) }).select("+ownerId");
     if (!existing) return res.status(404).json({ message: "Link not found or you do not own it." });
 
     const parsed = new URL(longUrl);
     const normalizedUrl = parsed.toString();
-    const scope = existing.userId ? { userId: existing.userId } : { ownerId: existing.ownerId, userId: { $exists: false } };
-    await removeExpiredDuplicates(scope, normalizedUrl);
+    await removeExpiredDuplicates({}, normalizedUrl);
     const duplicate = await Link.findOne({
-      ...scope,
       normalizedUrl,
       code: { $ne: existing.code },
       $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }]
     });
-    if (duplicate) return res.status(409).json({ message: "You already have a short link for this destination." });
+    if (duplicate) {
+      return res.status(409).json({ message: "A shared short link already exists for this destination." });
+    }
 
     let nextCode = existing.code;
     if (customAlias && customAlias !== existing.code) {
@@ -453,6 +517,7 @@ app.put("/api/links/:code", optionalAuth, async (req, res, next) => {
     existing.code = nextCode;
     existing.longUrl = parsed.toString();
     existing.normalizedUrl = normalizedUrl;
+    existing.dedupeKey = normalizedUrl;
     existing.expiresAt = expiresAt ? new Date(expiresAt) : null;
     await existing.save();
     await saveExpiredCode(existing.code, existing.expiresAt, {
@@ -460,7 +525,7 @@ app.put("/api/links/:code", optionalAuth, async (req, res, next) => {
       clicks: existing.clicks,
       linkCreatedAt: existing.createdAt
     });
-    res.json(output(existing, req));
+    res.json(output(existing, req, ownerId));
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ message: "That alias is already in use." });
     next(error);

@@ -18,6 +18,13 @@ function browserOwnerId() {
   return id;
 }
 
+function minLocalDateTime() {
+  const date = new Date(Date.now() + 60_000);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}
+
 async function request(path, options = {}) {
   const token = localStorage.getItem(TOKEN_KEY);
   const response = await fetch(API + path, {
@@ -171,8 +178,8 @@ function Home({ user }) {
               <button disabled={busy} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60">{busy ? "Creating..." : "Shorten URL"} <ArrowRight size={17}/></button>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div><label htmlFor="alias" className="mb-1.5 block text-xs font-semibold text-slate-600">Custom alias <span className="font-normal text-slate-400">(optional)</span></label><input id="alias" value={alias} onChange={e => setAlias(e.target.value)} maxLength={30} placeholder="e.g. campus-2026" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
-              <div><label htmlFor="expiry" className="mb-1.5 block text-xs font-semibold text-slate-600">Expiration date <span className="font-normal text-slate-400">(optional)</span></label><input id="expiry" type="datetime-local" min={new Date(Date.now()+60000).toISOString().slice(0,16)} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-600 outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
+              <div><label htmlFor="alias" className="mb-1.5 block text-xs font-semibold text-slate-600">Custom alias <span className="font-normal text-slate-400">(optional)</span></label><input id="alias" value={alias} onChange={e => setAlias(e.target.value)} minLength={3} maxLength={30} pattern="[A-Za-z0-9_-]{3,30}" title="Use 3–30 letters, numbers, hyphens or underscores." placeholder="e.g. campus-2026" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
+              <div><label htmlFor="expiry" className="mb-1.5 block text-xs font-semibold text-slate-600">Expiration date <span className="font-normal text-slate-400">(optional)</span></label><input id="expiry" type="datetime-local" min={minLocalDateTime()} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-600 outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
             </div>
             {!user && <div className="mt-4 rounded-xl bg-indigo-50 px-4 py-3 text-sm text-indigo-800">You can shorten links without an account. <Link to="/register" className="font-bold underline">Create an account</Link> to sync your links across devices and manage them from your account.</div>}
             {error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">{error}</p>}
@@ -267,8 +274,8 @@ function EditLink({ item, onSave, onCancel }) {
       <div className="grid gap-3">
         <div><label className="mb-1 block text-xs font-bold text-slate-600">Destination URL</label><input type="url" required value={url} onChange={e => setUrl(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div><label className="mb-1 block text-xs font-bold text-slate-600">Short link alias</label><input required minLength={3} maxLength={30} value={alias} onChange={e => setAlias(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
-          <div><label className="mb-1 block text-xs font-bold text-slate-600">Expiration date</label><input type="datetime-local" min={new Date(Date.now()+60000).toISOString().slice(0,16)} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
+          <div><label className="mb-1 block text-xs font-bold text-slate-600">Short link alias</label><input required minLength={3} maxLength={30} pattern="[A-Za-z0-9_-]{3,30}" title="Use 3–30 letters, numbers, hyphens or underscores." value={alias} onChange={e => setAlias(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
+          <div><label className="mb-1 block text-xs font-bold text-slate-600">Expiration date</label><input type="datetime-local" min={minLocalDateTime()} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
         </div>
       </div>
       {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
@@ -298,7 +305,11 @@ function MyLinks({ user }) {
   }
 
   async function remove(code) {
-    if (!window.confirm("Delete this short link? This cannot be undone.")) return;
+    const selected = links.find(item => item.code === code);
+    const message = selected?.isShared
+      ? "This short link is shared with other users. Deleting it will remove it for everyone who uses it. Continue?"
+      : "Delete this short link? This cannot be undone.";
+    if (!window.confirm(message)) return;
     try {
       await api.remove(code);
       setLinks(old => old.filter(item => item.code !== code));
@@ -326,12 +337,14 @@ function MyLinks({ user }) {
         <div className="divide-y divide-slate-100">{links.map(item => (
           <article key={item.code} className="p-5 sm:px-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 flex-1"><Link to={`/${item.code}/stats`} className="break-all font-bold text-indigo-700 hover:underline">{item.shortUrl}</Link><p className="mt-1 break-all text-sm text-slate-500">{item.longUrl}</p><p className="mt-2 text-xs text-slate-400">{item.clicks} visits · Created {new Date(item.createdAt).toLocaleDateString()}{item.expiresAt ? " · Expires " + new Date(item.expiresAt).toLocaleDateString() : ""}</p></div>
+              <div className="min-w-0 flex-1"><Link to={`/${item.code}/stats`} className="break-all font-bold text-indigo-700 hover:underline">{item.shortUrl}</Link><p className="mt-1 break-all text-sm text-slate-500">{item.longUrl}</p>{item.isShared && <p className="mt-1 text-xs font-semibold text-amber-700">{item.canManage ? "Shared short link · Editing or deleting it affects everyone using this code." : "Shared short link · You can use and copy it, but only its creator can edit or delete it."}</p>}<p className="mt-2 text-xs text-slate-400">{item.clicks} visits · Created {new Date(item.createdAt).toLocaleDateString()}{item.expiresAt ? " · Expires " + new Date(item.expiresAt).toLocaleDateString() : ""}</p></div>
               <div className="flex items-center gap-2">
                 <button onClick={() => copy(item)} className="inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-semibold text-slate-600"><Copy size={14}/>{copied === item.code ? "Copied" : "Copy"}</button>
                 <Link to={`/${item.code}/stats`} aria-label="Statistics" className="grid h-9 w-9 place-items-center rounded-lg border text-slate-600"><ExternalLink size={15}/></Link>
-                <button onClick={() => setEditing(editing === item.code ? "" : item.code)} aria-label="Edit link" className="grid h-9 w-9 place-items-center rounded-lg border text-slate-600 hover:bg-slate-50"><Pencil size={15}/></button>
-                <button onClick={() => remove(item.code)} aria-label="Delete link" className="grid h-9 w-9 place-items-center rounded-lg border border-rose-100 text-rose-500 hover:bg-rose-50"><Trash2 size={15}/></button>
+                {item.canManage && <>
+                  <button onClick={() => setEditing(editing === item.code ? "" : item.code)} aria-label="Edit link" className="grid h-9 w-9 place-items-center rounded-lg border text-slate-600 hover:bg-slate-50"><Pencil size={15}/></button>
+                  <button onClick={() => remove(item.code)} aria-label="Delete link" className="grid h-9 w-9 place-items-center rounded-lg border border-rose-100 text-rose-500 hover:bg-rose-50"><Trash2 size={15}/></button>
+                </>}
               </div>
             </div>
             {editing === item.code && <EditLink item={item} onSave={save} onCancel={() => setEditing("")}/>}
@@ -447,6 +460,7 @@ function AdminDashboard() {
               ))}
             </div>
           )}
+          {data.geolocationEnabled && <p className="mt-5 text-[11px] text-slate-400">IP address data powered by <a href="https://ipinfo.io" target="_blank" rel="noreferrer" className="font-semibold text-indigo-600 hover:underline">IPinfo</a>.</p>}
         </div>
       </section>
 
