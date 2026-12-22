@@ -143,6 +143,34 @@ app.get("/api/auth/me", requireAuth, async (req, res, next) => {
   }
 });
 
+app.post("/api/links/claim-legacy", requireAuth, async (req, res, next) => {
+  try {
+    const { ownerId } = req.body;
+    if (typeof ownerId !== "string" || ownerId.length < 8 || ownerId.length > 100) {
+      return res.status(400).json({ message: "A valid previous browser ID is required." });
+    }
+
+    const legacyLinks = await Link.find({ ownerId, userId: { $exists: false } }).select("_id normalizedUrl");
+    let claimed = 0;
+    for (const link of legacyLinks) {
+      const alreadyOwned = await Link.exists({
+        userId: req.userId,
+        normalizedUrl: link.normalizedUrl
+      });
+      if (alreadyOwned) continue;
+
+      await Link.updateOne(
+        { _id: link._id, userId: { $exists: false } },
+        { $set: { userId: req.userId }, $unset: { ownerId: "" } }
+      );
+      claimed += 1;
+    }
+    res.json({ claimed });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/links", requireAuth, async (req, res, next) => {
   try {
     const { longUrl, customAlias, expiresAt } = req.body;
