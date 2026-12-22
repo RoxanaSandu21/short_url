@@ -564,6 +564,38 @@ app.get("/api/admin/overview", requireAuth, requireAdmin, async (req, res, next)
   }
 });
 
+app.get("/api/admin/links", requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
+    const now = new Date();
+    const filter = { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] };
+    const [total, docs] = await Promise.all([
+      Link.countDocuments(filter),
+      Link.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate("userId", "name email")
+        .lean()
+    ]);
+
+    res.json({
+      items: docs.map(doc => ({
+        ...output(doc, req),
+        owner: doc.userId
+          ? { name: doc.userId.name, email: doc.userId.email }
+          : { name: "Anonymous visitor", email: "" }
+      })),
+      total,
+      page,
+      pages: Math.max(1, Math.ceil(total / limit))
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get("/:code", async (req, res, next) => {
   try {
     const now = new Date();
