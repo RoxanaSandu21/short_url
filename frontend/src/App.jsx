@@ -454,6 +454,7 @@ function AdminDashboard() {
               ))}
             </div>
           )}
+          {data.geolocationEnabled && <p className="mt-5 text-[11px] text-slate-400">IP address data powered by <a href="https://ipinfo.io" target="_blank" rel="noreferrer" className="font-semibold text-indigo-600 hover:underline">IPinfo</a>.</p>}
         </div>
       </section>
 
