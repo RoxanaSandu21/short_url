@@ -331,19 +331,111 @@ function EditLink({ item, onSave, onCancel }) {
   );
 }
 
-function MyLinks({ user }) {
+function MyLinks({ user, online }) {
   const [links, setLinks] = useState([]);
+  const [pending, setPending] = useState([]);
+  const [offlineNotice, setOfflineNotice] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
   const [editing, setEditing] = useState("");
+  const scopeKey = offlineScopeKey(user);
 
   useEffect(() => {
-    setLoading(true);
-    setError("");
-    setLinks([]);
-    api.list().then(setLinks).catch(err => setError(err.message)).finally(() => setLoading(false));
-  }, [user?.id]);
+    let active = true;
+
+    async function refreshPending() {
+      try {
+        const records = await listPendingRequests(scopeKey);
+        if (active) setPending(records);
+      } catch (err) {
+        if (active) setError(err.message);
+      }
+    }
+
+    async function refreshLinks() {
+      if (!navigator.onLine) {
+        try {
+          const cached = await getCachedLinks(scopeKey);
+          if (active) {
+            setLinks(cached);
+            setOfflineNotice(true);
+          }
+        } catch (err) {
+          if (active) setError(err.message);
+        }
+        if (active) setLoading(false);
+        return;
+      }
+
+      try {
+        const current = await api.list();
+        await saveCachedLinks(scopeKey, current);
+        if (active) {
+          setLinks(current);
+          setOfflineNotice(false);
+          setError("");
+        }
+      } catch (err) {
+        if (isNetworkError(err)) {
+          try {
+            const cached = await getCachedLinks(scopeKey);
+            if (active) {
+              setLinks(cached);
+              setOfflineNotice(true);
+            }
+          } catch (storageError) {
+            if (active) setError(storageError.message);
+          }
+        } else if (active) {
+          setError(err.message);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    async function load() {
+      setLoading(true);
+      setError("");
+      try {
+        const [records, cached] = await Promise.all([
+          listPendingRequests(scopeKey),
+          getCachedLinks(scopeKey)
+        ]);
+        if (!active) return;
+        setPending(records);
+        if (!navigator.onLine) {
+          setLinks(cached);
+          setOfflineNotice(true);
+          setLoading(false);
+          return;
+        }
+      } catch (err) {
+        if (active) setError(err.message);
+      }
+      await refreshLinks();
+    }
+
+    const handleOfflineData = () => { void refreshPending(); };
+    const handleLinksUpdated = () => {
+      void refreshPending();
+      void refreshLinks();
+    };
+    const handleOnline = () => { void refreshLinks(); };
+
+    void load();
+    window.addEventListener(OFFLINE_DATA_CHANGED, handleOfflineData);
+    window.addEventListener(LINKS_UPDATED, handleLinksUpdated);
+    window.addEventListener("online", handleOnline);
+
+    return () => {
+      active = false;
+      window.removeEventListener(OFFLINE_DATA_CHANGED, handleOfflineData);
+      window.removeEventListener(LINKS_UPDATED, handleLinksUpdated);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [scopeKey]);
 
   async function copy(item) {
     await navigator.clipboard.writeText(item.shortUrl);
@@ -377,7 +469,41 @@ function MyLinks({ user }) {
         <div><p className="text-sm font-bold uppercase tracking-widest text-indigo-600">Your workspace</p><h1 className="mt-2 text-3xl font-black sm:text-4xl">My links</h1><p className="mt-2 text-slate-500">{user ? "Your account links and links saved in this browser." : "Links created in this browser. Log in to sync them across devices."}</p></div>
         <Link to="/" className="inline-flex h-11 items-center gap-2 self-start rounded-xl bg-indigo-600 px-5 text-sm font-bold text-white hover:bg-indigo-700"><Link2 size={17}/> Create a link</Link>
       </div>
+      {offlineNotice && <p className="mt-6 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">You're offline or the API is unreachable. Showing the links cached on this device. Pending requests will appear separately below.</p>}
       {error && <p className="mt-6 rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p>}
+      {pending.length > 0 && (
+        <section className="mt-6 overflow-hidden rounded-2xl border border-amber-200 bg-amber-50/60">
+          <div className="flex flex-col justify-between gap-3 border-b border-amber-100 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+            <div>
+              <h2 className="font-bold text-amber-950">Pending offline requests ({pending.length})</h2>
+              <p className="mt-1 text-xs text-amber-800">These URLs do not have working short links yet. They will be created after synchronization succeeds.</p>
+            </div>
+            <button disabled={!online} onClick={requestPendingSync} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-900 disabled:opacity-50">Sync now</button>
+          </div>
+          <div className="divide-y divide-amber-100">
+            {pending.map(item => (
+              <article key={item.id} className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+                <div className="min-w-0 flex-1">
+                  <p className="break-all text-sm font-semibold text-slate-800">{item.longUrl}</p>
+                  <p className="mt-1 text-xs font-semibold text-amber-800">
+                    {item.status === "syncing" ? "Synchronizing..." :
+                      item.status === "needs-attention" ? "Needs attention" :
+                      online ? "Waiting to synchronize" : "Waiting for an internet connection"}
+                  </p>
+                  {item.lastError && <p className="mt-1 text-xs text-rose-700">{item.lastError}</p>}
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <button onClick={async () => {
+                    await updatePendingRequest(item.id, { status: "pending", lastError: "" });
+                    requestPendingSync();
+                  }} disabled={!online || item.status === "syncing"} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 disabled:opacity-50">Retry</button>
+                  <button onClick={() => deletePendingRequest(item.id)} className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700">Discard</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       <section className="mt-9 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {loading ? <div className="flex items-center justify-center gap-2 p-16 text-slate-500"><LoaderCircle className="animate-spin"/> Loading links...</div> :
         links.length === 0 ? <div className="px-6 py-20 text-center"><Link2 size={28} className="mx-auto text-indigo-600"/><h2 className="mt-4 font-bold">No links yet</h2><p className="mt-2 text-sm text-slate-500">Your shortened URLs will appear here.</p><Link to="/" className="mt-4 inline-block font-semibold text-indigo-600">Shorten your first URL →</Link></div> :
