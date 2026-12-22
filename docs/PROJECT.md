@@ -20,7 +20,12 @@ flowchart LR
 ```
 
 - React Router handles shortening, My links, login/register, statistics and administration pages.
+- `routes/` defines endpoint-to-controller mappings. `controllers/` translates HTTP requests and responses, without querying MongoDB.
+- `services/` implements authentication, link lifecycle, deduplication/sharing, redirect analytics, administration and blocklist workflows.
+- `repositories/` is the only layer that imports Mongoose models and performs database reads/writes. `models/` contains schema definitions.
 - Express exposes JSON resources under `/api` and the public redirect route `GET /:code`.
+- The backend is split into four layers: routes/controllers handle HTTP, services contain application workflows and rules, repositories encapsulate Mongoose queries, and models define the MongoDB schemas.
+- `app.js` composes these dependencies without opening a database connection. `server.js` connects to MongoDB and calls the bootstrap service for index setup, expiration migration and configured administrator promotion.
 - MongoDB stores users, links, expired-code tombstones and redirect visit events.
 - IPinfo is called only by the backend; raw visitor IP addresses are not persisted.
 - The malicious-domain feed is loaded on the server and the previous feed is retained if refresh fails.
@@ -126,6 +131,6 @@ Never put backend secrets in a `VITE_` variable or commit real `.env` files.
 
 ## 8. Testing
 
-The backend suite uses Node's test runner with Supertest to exercise API validation, authentication guards, health checks and centralized error handling without requiring a live MongoDB instance for those validation cases.
+The backend suite uses Node's test runner with Supertest to exercise API validation, authentication guards, health checks and centralized error handling. Service-layer tests use repository doubles to verify application rules without requiring a live MongoDB instance.
 
 The frontend suite uses Vitest and React Testing Library. Axios is mocked so component behavior can be tested without a running API.
