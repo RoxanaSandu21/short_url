@@ -26,7 +26,7 @@ export function createAuthService({ users, jwtSecret = process.env.JWT_SECRET ||
     if (typeof name !== "string" || name.trim().length < 2 || name.trim().length > 60) {
       throw new AppError(400, "Name must contain between 2 and 60 characters.");
     }
-    if (typeof email !== "string" || !validator.isEmail(email)) {
+    if (typeof email !== "string" || !validator.isEmail(email.trim())) {
       throw new AppError(400, "Enter a valid email address.");
     }
     if (typeof password !== "string" || password.length < 8 || password.length > 72) {
@@ -58,7 +58,7 @@ export function createAuthService({ users, jwtSecret = process.env.JWT_SECRET ||
 
   async function login(input) {
     const { email, password } = safeBody(input);
-    if (typeof email !== "string" || !validator.isEmail(email) ||
+    if (typeof email !== "string" || !validator.isEmail(email.trim()) ||
         typeof password !== "string" || password.length === 0 || password.length > 72) {
       throw new AppError(400, "Enter a valid email address and password.");
     }
