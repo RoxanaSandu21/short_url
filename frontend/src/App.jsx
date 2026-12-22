@@ -18,6 +18,13 @@ function browserOwnerId() {
   return id;
 }
 
+function minLocalDateTime() {
+  const date = new Date(Date.now() + 60_000);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}
+
 async function request(path, options = {}) {
   const token = localStorage.getItem(TOKEN_KEY);
   const response = await fetch(API + path, {
@@ -171,8 +178,8 @@ function Home({ user }) {
               <button disabled={busy} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60">{busy ? "Creating..." : "Shorten URL"} <ArrowRight size={17}/></button>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div><label htmlFor="alias" className="mb-1.5 block text-xs font-semibold text-slate-600">Custom alias <span className="font-normal text-slate-400">(optional)</span></label><input id="alias" value={alias} onChange={e => setAlias(e.target.value)} maxLength={30} placeholder="e.g. campus-2026" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
-              <div><label htmlFor="expiry" className="mb-1.5 block text-xs font-semibold text-slate-600">Expiration date <span className="font-normal text-slate-400">(optional)</span></label><input id="expiry" type="datetime-local" min={new Date(Date.now()+60000).toISOString().slice(0,16)} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-600 outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
+              <div><label htmlFor="alias" className="mb-1.5 block text-xs font-semibold text-slate-600">Custom alias <span className="font-normal text-slate-400">(optional)</span></label><input id="alias" value={alias} onChange={e => setAlias(e.target.value)} minLength={3} maxLength={30} pattern="[A-Za-z0-9_-]{3,30}" title="Use 3–30 letters, numbers, hyphens or underscores." placeholder="e.g. campus-2026" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
+              <div><label htmlFor="expiry" className="mb-1.5 block text-xs font-semibold text-slate-600">Expiration date <span className="font-normal text-slate-400">(optional)</span></label><input id="expiry" type="datetime-local" min={minLocalDateTime()} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-600 outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
             </div>
             {!user && <div className="mt-4 rounded-xl bg-indigo-50 px-4 py-3 text-sm text-indigo-800">You can shorten links without an account. <Link to="/register" className="font-bold underline">Create an account</Link> to sync your links across devices and manage them from your account.</div>}
             {error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">{error}</p>}
@@ -267,8 +274,8 @@ function EditLink({ item, onSave, onCancel }) {
       <div className="grid gap-3">
         <div><label className="mb-1 block text-xs font-bold text-slate-600">Destination URL</label><input type="url" required value={url} onChange={e => setUrl(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div><label className="mb-1 block text-xs font-bold text-slate-600">Short link alias</label><input required minLength={3} maxLength={30} value={alias} onChange={e => setAlias(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
-          <div><label className="mb-1 block text-xs font-bold text-slate-600">Expiration date</label><input type="datetime-local" min={new Date(Date.now()+60000).toISOString().slice(0,16)} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
+          <div><label className="mb-1 block text-xs font-bold text-slate-600">Short link alias</label><input required minLength={3} maxLength={30} pattern="[A-Za-z0-9_-]{3,30}" title="Use 3–30 letters, numbers, hyphens or underscores." value={alias} onChange={e => setAlias(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
+          <div><label className="mb-1 block text-xs font-bold text-slate-600">Expiration date</label><input type="datetime-local" min={minLocalDateTime()} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
         </div>
       </div>
       {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
