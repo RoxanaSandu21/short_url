@@ -790,15 +790,21 @@ mongoose.connect(process.env.MONGODB_URI, { autoIndex: false })
     }
 
     await Link.syncIndexes();
+
+    // Load the optional remote feed before accepting requests so the first
+    // shortening/redirect request sees the latest successfully fetched list.
+    if (process.env.URLHAUS_HOSTFILE_URL) {
+      await refreshUrlhausBlocklist();
+    } else {
+      console.log(`Curated malicious-domain blocklist loaded: ${blockedDomains.size} domains. Configure URLHAUS_HOSTFILE_URL to enable feed updates.`);
+    }
+
     app.listen(port, () => console.log(`Shortly API listening on ${port}`));
 
     if (process.env.URLHAUS_HOSTFILE_URL) {
-      void refreshUrlhausBlocklist();
       const intervalMs = Math.max(5 * 60 * 1000, Number(process.env.BLOCKLIST_REFRESH_INTERVAL_MS) || 6 * 60 * 60 * 1000);
       const refreshTimer = setInterval(refreshUrlhausBlocklist, intervalMs);
       refreshTimer.unref?.();
-    } else {
-      console.log(`Curated malicious-domain blocklist loaded: ${blockedDomains.size} domains. Configure URLHAUS_HOSTFILE_URL to enable feed updates.`);
     }
   })
   .catch(error => {
