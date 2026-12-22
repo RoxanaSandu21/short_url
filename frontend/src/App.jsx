@@ -44,7 +44,8 @@ const api = {
   stats: code => request("/api/links/" + encodeURIComponent(code) + "/stats"),
   update: (code, data) => request("/api/links/" + encodeURIComponent(code) + "?ownerId=" + encodeURIComponent(browserOwnerId()), { method: "PUT", body: JSON.stringify({ ...data, ownerId: browserOwnerId() }) }),
   remove: code => request("/api/links/" + encodeURIComponent(code) + "?ownerId=" + encodeURIComponent(browserOwnerId()), { method: "DELETE" }),
-  adminOverview: () => request("/api/admin/overview")
+  adminOverview: () => request("/api/admin/overview"),
+  adminLinks: page => request("/api/admin/links?page=" + page)
 };
 
 const navClass = ({ isActive }) =>
@@ -371,9 +372,24 @@ function Stats() {
 
 function AdminDashboard() {
   const [data, setData] = useState(null);
+  const [allLinks, setAllLinks] = useState({ items: [], total: 0, page: 1, pages: 1 });
+  const [allLinksLoading, setAllLinksLoading] = useState(true);
   const [error, setError] = useState("");
+
+  async function loadAdminLinks(page) {
+    setAllLinksLoading(true);
+    try {
+      setAllLinks(await api.adminLinks(page));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAllLinksLoading(false);
+    }
+  }
+
   useEffect(() => {
     api.adminOverview().then(setData).catch(err => setError(err.message));
+    loadAdminLinks(1);
   }, []);
 
   if (error) return <main className="mx-auto min-h-[70vh] max-w-6xl px-5 py-16"><div className="rounded-2xl bg-rose-50 p-5 text-rose-700">{error}</div></main>;
@@ -448,6 +464,39 @@ function AdminDashboard() {
           </div>
         )}
       </section>
+
+      <section className="mt-5 overflow-hidden rounded-2xl border bg-white shadow-sm">
+        <div className="border-b px-5 py-4 sm:px-6">
+          <h2 className="font-bold">All active shortened URLs</h2>
+          <p className="mt-1 text-xs text-slate-400">{allLinks.total.toLocaleString()} links across all accounts and anonymous browsers</p>
+        </div>
+        {allLinksLoading ? (
+          <div className="flex items-center justify-center gap-2 p-10 text-sm text-slate-500"><LoaderCircle className="animate-spin"/> Loading links...</div>
+        ) : allLinks.items.length === 0 ? (
+          <p className="p-8 text-sm text-slate-500">No active links yet.</p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {allLinks.items.map(item => (
+              <article key={item.code} className="grid gap-2 px-5 py-4 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_minmax(0,1fr)_70px] sm:items-center sm:px-6">
+                <div className="min-w-0">
+                  <a href={item.shortUrl} target="_blank" rel="noreferrer" className="break-all text-sm font-semibold text-indigo-700 hover:underline">{item.shortUrl}</a>
+                  <p className="mt-1 text-xs text-slate-400">Created {new Date(item.createdAt).toLocaleDateString()}</p>
+                </div>
+                <p className="truncate text-sm text-slate-500" title={item.longUrl}>{item.longUrl}</p>
+                <div className="min-w-0"><p className="truncate text-sm font-medium">{item.owner.name}</p><p className="truncate text-xs text-slate-400">{item.owner.email || "No account"}</p></div>
+                <p className="text-sm font-bold tabular-nums sm:text-right">{item.clicks.toLocaleString()} <span className="font-normal text-slate-400">visits</span></p>
+              </article>
+            ))}
+          </div>
+        )}
+        <div className="flex items-center justify-between border-t px-5 py-3 sm:px-6">
+          <p className="text-xs text-slate-400">Page {allLinks.page} of {allLinks.pages}</p>
+          <div className="flex gap-2">
+            <button disabled={allLinksLoading || allLinks.page <= 1} onClick={() => loadAdminLinks(allLinks.page - 1)} className="rounded-lg border px-3 py-2 text-xs font-semibold text-slate-600 disabled:opacity-40">Previous</button>
+            <button disabled={allLinksLoading || allLinks.page >= allLinks.pages} onClick={() => loadAdminLinks(allLinks.page + 1)} className="rounded-lg border px-3 py-2 text-xs font-semibold text-slate-600 disabled:opacity-40">Next</button>
+          </div>
+        </div>
+      </section>
       <p className="mt-4 text-xs text-slate-400">Daily and geographic analytics are collected from redirects after visit tracking was enabled. Raw visitor IP addresses are not stored.</p>
     </main>
   );
@@ -459,10 +508,6 @@ function AdminRoute({ user, children }) {
 
 function NotFound() {
   return <main className="grid min-h-[70vh] place-items-center text-center"><div><p className="font-bold text-indigo-600">404</p><h1 className="mt-2 text-3xl font-black">Page not found</h1><Link to="/" className="mt-5 inline-block font-semibold text-indigo-600">Go home</Link></div></main>;
-}
-
-function ProtectedRoute({ user, children }) {
-  return user ? children : <Navigate to="/login" replace/>;
 }
 
 export default function App() {
