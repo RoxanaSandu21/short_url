@@ -337,12 +337,14 @@ function MyLinks({ user }) {
         <div className="divide-y divide-slate-100">{links.map(item => (
           <article key={item.code} className="p-5 sm:px-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 flex-1"><Link to={`/${item.code}/stats`} className="break-all font-bold text-indigo-700 hover:underline">{item.shortUrl}</Link><p className="mt-1 break-all text-sm text-slate-500">{item.longUrl}</p>{item.isShared && <p className="mt-1 text-xs font-semibold text-amber-700">Shared short link · Editing or deleting it affects everyone using this code.</p>}<p className="mt-2 text-xs text-slate-400">{item.clicks} visits · Created {new Date(item.createdAt).toLocaleDateString()}{item.expiresAt ? " · Expires " + new Date(item.expiresAt).toLocaleDateString() : ""}</p></div>
+              <div className="min-w-0 flex-1"><Link to={`/${item.code}/stats`} className="break-all font-bold text-indigo-700 hover:underline">{item.shortUrl}</Link><p className="mt-1 break-all text-sm text-slate-500">{item.longUrl}</p>{item.isShared && <p className="mt-1 text-xs font-semibold text-amber-700">{item.canManage ? "Shared short link · Editing or deleting it affects everyone using this code." : "Shared short link · You can use and copy it, but only its creator can edit or delete it."}</p>}<p className="mt-2 text-xs text-slate-400">{item.clicks} visits · Created {new Date(item.createdAt).toLocaleDateString()}{item.expiresAt ? " · Expires " + new Date(item.expiresAt).toLocaleDateString() : ""}</p></div>
               <div className="flex items-center gap-2">
                 <button onClick={() => copy(item)} className="inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-semibold text-slate-600"><Copy size={14}/>{copied === item.code ? "Copied" : "Copy"}</button>
                 <Link to={`/${item.code}/stats`} aria-label="Statistics" className="grid h-9 w-9 place-items-center rounded-lg border text-slate-600"><ExternalLink size={15}/></Link>
-                <button onClick={() => setEditing(editing === item.code ? "" : item.code)} aria-label="Edit link" className="grid h-9 w-9 place-items-center rounded-lg border text-slate-600 hover:bg-slate-50"><Pencil size={15}/></button>
-                <button onClick={() => remove(item.code)} aria-label="Delete link" className="grid h-9 w-9 place-items-center rounded-lg border border-rose-100 text-rose-500 hover:bg-rose-50"><Trash2 size={15}/></button>
+                {item.canManage && <>
+                  <button onClick={() => setEditing(editing === item.code ? "" : item.code)} aria-label="Edit link" className="grid h-9 w-9 place-items-center rounded-lg border text-slate-600 hover:bg-slate-50"><Pencil size={15}/></button>
+                  <button onClick={() => remove(item.code)} aria-label="Delete link" className="grid h-9 w-9 place-items-center rounded-lg border border-rose-100 text-rose-500 hover:bg-rose-50"><Trash2 size={15}/></button>
+                </>}
               </div>
             </div>
             {editing === item.code && <EditLink item={item} onSave={save} onCancel={() => setEditing("")}/>}
