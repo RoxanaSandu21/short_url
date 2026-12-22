@@ -4,13 +4,63 @@ import cors from "cors";
 import mongoose from "mongoose";
 import crypto from "node:crypto";
 import net from "node:net";
+import { readFileSync } from "node:fs";
 import bcrypt from "bcryptjs";
+import { findBlockedDomain, normalizeHostname, parseHostfile } from "./blocklist.js";
 import jwt from "jsonwebtoken";
 import validator from "validator";
 import { rateLimit } from "express-rate-limit";
 
 const app = express();
 app.set("trust proxy", 1);
+
+function loadCuratedBlocklist() {
+  try {
+    const values = JSON.parse(readFileSync(new URL("./data/blocked-domains.json", import.meta.url), "utf8"));
+    return new Set((Array.isArray(values) ? values : []).map(normalizeHostname).filter(Boolean));
+  } catch (error) {
+    console.warn("Could not load backend/data/blocked-domains.json:", error.message);
+    return new Set();
+  }
+}
+
+const curatedBlockedDomains = loadCuratedBlocklist();
+let urlhausBlockedDomains = new Set();
+let blockedDomains = new Set(curatedBlockedDomains);
+
+async function refreshUrlhausBlocklist() {
+  const feedUrl = process.env.URLHAUS_HOSTFILE_URL;
+  if (!feedUrl) return;
+
+  try {
+    const response = await fetch(feedUrl, {
+      headers: { Accept: "text/plain" },
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!response.ok) throw new Error(`URLhaus feed returned HTTP ${response.status}`);
+
+    const content = await response.text();
+    const nextDomains = parseHostfile(content);
+    if (!nextDomains.size) {
+      throw new Error("The feed did not contain any valid hostnames; keeping the previous blocklist.");
+    }
+
+    urlhausBlockedDomains = nextDomains;
+    blockedDomains = new Set([...curatedBlockedDomains, ...urlhausBlockedDomains]);
+    console.log(`Malicious-domain blocklist refreshed: ${blockedDomains.size} domains.`);
+  } catch (error) {
+    // Preserve the last known-good feed if the provider is temporarily unavailable.
+    console.warn("Could not refresh URLhaus blocklist:", error.message);
+  }
+}
+
+function blockedDomainForUrl(value) {
+  try {
+    return findBlockedDomain(new URL(value).hostname, blockedDomains);
+  } catch {
+    return null;
+  }
+}
 app.use(cors({ origin: process.env.CLIENT_URL || "http://localhost:5173" }));
 app.use(express.json({ limit: "10kb" }));
 
@@ -408,6 +458,12 @@ app.post("/api/links", optionalAuth, async (req, res, next) => {
     }
 
     const parsed = new URL(longUrl);
+    const blockedDomain = findBlockedDomain(parsed.hostname, blockedDomains);
+    if (blockedDomain) {
+      return res.status(422).json({
+        message: "This destination is blocked because its domain appears on the malicious-domain blocklist."
+      });
+    }
     const normalizedUrl = parsed.toString();
     await removeExpiredDuplicates({}, normalizedUrl);
     const duplicate = await findOrShareExistingLink(normalizedUrl, req, ownerId);
@@ -494,6 +550,12 @@ app.put("/api/links/:code", optionalAuth, async (req, res, next) => {
     if (!existing) return res.status(404).json({ message: "Link not found or you do not own it." });
 
     const parsed = new URL(longUrl);
+    const blockedDomain = findBlockedDomain(parsed.hostname, blockedDomains);
+    if (blockedDomain) {
+      return res.status(422).json({
+        message: "This destination is blocked because its domain appears on the malicious-domain blocklist."
+      });
+    }
     const normalizedUrl = parsed.toString();
     await removeExpiredDuplicates({}, normalizedUrl);
     const duplicate = await Link.findOne({
@@ -673,6 +735,9 @@ app.get("/:code", async (req, res, next) => {
       const expired = await ExpiredCode.exists({ code: req.params.code, expiresAt: { $lte: now } });
       return res.status(expired ? 410 : 404).send(expired ? "This short link has expired." : "Short link not found.");
     }
+    if (blockedDomainForUrl(doc.longUrl)) {
+      return res.status(451).send("This destination has been blocked because its domain appears on the malicious-domain blocklist.");
+    }
     void recordVisit(doc, req).catch(error => console.error("Could not record visit:", error.message));
     return res.redirect(302, doc.longUrl);
   } catch (error) {
@@ -726,6 +791,15 @@ mongoose.connect(process.env.MONGODB_URI, { autoIndex: false })
 
     await Link.syncIndexes();
     app.listen(port, () => console.log(`Shortly API listening on ${port}`));
+
+    if (process.env.URLHAUS_HOSTFILE_URL) {
+      void refreshUrlhausBlocklist();
+      const intervalMs = Math.max(5 * 60 * 1000, Number(process.env.BLOCKLIST_REFRESH_INTERVAL_MS) || 6 * 60 * 60 * 1000);
+      const refreshTimer = setInterval(refreshUrlhausBlocklist, intervalMs);
+      refreshTimer.unref?.();
+    } else {
+      console.log(`Curated malicious-domain blocklist loaded: ${blockedDomains.size} domains. Configure URLHAUS_HOSTFILE_URL to enable feed updates.`);
+    }
   })
   .catch(error => {
     console.error("MongoDB connection failed:", error.message);
