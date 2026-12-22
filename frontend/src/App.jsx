@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import axios from "axios";
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowRight, ArrowUpRight, Check, Copy, ExternalLink, Eye, Link2,
@@ -43,22 +44,29 @@ function minLocalDateTime() {
 
 async function request(path, options = {}) {
   const token = localStorage.getItem(TOKEN_KEY);
-  const response = await fetch(API + path, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {})
-    }
-  });
-  if (response.status === 204) return null;
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(data.message || "Request failed.");
-    error.status = response.status;
+  try {
+    const response = await axios.request({
+      method: options.method || "GET",
+      url: API + path,
+      data: options.body ? JSON.parse(options.body) : undefined,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(options.headers || {})
+      }
+    });
+    if (response.status === 204) return null;
+    const payload = response.data || {};
+    return payload.success === true && Object.prototype.hasOwnProperty.call(payload, "data")
+      ? payload.data
+      : payload;
+  } catch (axiosError) {
+    const message = axiosError.response?.data?.message || axiosError.message || "Request failed.";
+    const error = new Error(message);
+    error.status = axiosError.response?.status;
+    error.code = axiosError.code;
     throw error;
   }
-  return data;
 }
 
 const api = {
