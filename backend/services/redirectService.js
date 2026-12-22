@@ -64,13 +64,29 @@ export function createRedirectService({
     }
 
     const ip = getClientIp(rawIp);
-    void lookupLocation(ip, { token: ipinfoToken, plan: ipinfoPlan })
-      .then(location => visits.create({
-        linkId: link._id,
-        code: link.code,
-        ...location
-      }))
-      .catch(error => console.error("Could not record visit:", error.message));
+
+void lookupLocation(ip, { token: ipinfoToken, plan: ipinfoPlan })
+  .then(async location => {
+    console.info("[visitor-geo] IPinfo lookup completed:", {
+      countryKnown: location.country !== "Unknown",
+      countryCode: location.countryCode || null
+    });
+
+    await visits.create({
+      linkId: link._id,
+      code: link.code,
+      ...location
+    });
+
+    console.info("[visitor-geo] Visit saved:", {
+      code: link.code,
+      countryKnown: location.country !== "Unknown"
+    });
+  })
+  .catch(error => {
+    console.error("[visitor-geo] Could not record visit:", error.message);
+  });
+
 
     return { status: 302, location: link.longUrl };
   }
