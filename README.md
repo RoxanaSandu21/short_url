@@ -1,20 +1,69 @@
 # Shortly — MERN URL Shortener
 
-React + Vite + Tailwind CSS frontend, Express 5 API and MongoDB persistence.
+React + Vite + Tailwind CSS frontend, Express 5 API and MongoDB Atlas persistence.
 
 ## Run locally
+
 1. Install Node.js 20.19+ and create a MongoDB Atlas database.
-2. In `backend`, run `npm install`, copy `.env.example` to `.env`, set `MONGODB_URI`, then run `npm run dev`.
+2. In `backend`, run `npm install`, copy `.env.example` to `.env`, set `MONGODB_URI` and a long random `JWT_SECRET`, then run `npm run dev`.
 3. In `frontend`, run `npm install` and `npm run dev`.
 4. Open http://localhost:5173.
 
 Backend defaults to port 5000. The frontend Vite proxy forwards API and short-code requests to Express.
 
-## API
-- `POST /api/links` — create/reuse a link; accepts `longUrl`, `ownerId`, optional `customAlias`, optional `expiresAt`.
-- `GET /api/links?ownerId=...` — links created by this browser.
-- `GET /api/links/:code/stats` — link details and hit count.
-- `DELETE /api/links/:code?ownerId=...` — delete a browser-owned link.
-- `GET /:code` — atomic hit increment and HTTP 302 redirect (410 if expired).
+## Using Shortly
 
-Browser ownership uses a generated localStorage ID, not authentication. Deploy the API to Render and frontend to Netlify; set `MONGODB_URI`, `CLIENT_URL`, `BASE_URL` on the API and `VITE_API_URL` on the frontend. The short-link domain must route `/:code` requests to Express for redirects.
+- Anyone can shorten a valid HTTP or HTTPS URL without creating an account.
+- Anonymous links are associated with a random ID kept in that browser. The public **My links** page lists links created in that browser.
+- Users can register and log in. Authenticated links are associated with their account and available after logging in from another device.
+- When someone signs in from a browser that already has anonymous links, those existing links are transferred to that account.
+- A regular user can view, update and delete only their own account links (plus anonymous links from their current browser).
+- The administrator has a separate dashboard that can view link activity across all users.
+
+## Administrator setup
+
+Admin rights are not granted to the first user automatically.
+
+1. Register the account that should be the administrator.
+2. Set `ADMIN_EMAIL` in `backend/.env` to that account's exact email address (lowercase is fine).
+3. Restart the backend. On startup, the existing account with that email is promoted to the `admin` role.
+4. Refresh the browser or log out and back in. The **Admin dashboard** navigation link will appear.
+
+Only the account configured through the server environment receives the admin role. Never put `ADMIN_EMAIL` or `JWT_SECRET` in the frontend.
+
+## Visitor geolocation
+
+Set `IPINFO_TOKEN` in the backend environment to enable geographic analytics. IPinfo Lite can provide country-level information. To display city and region, use an IPinfo plan/token that includes detailed geolocation and set `IPINFO_PLAN=core`.
+
+The application stores the city/region/country returned by the provider but does not store raw visitor IP addresses. Localhost/private development traffic may have an unknown location. Geo and daily-visit analytics are collected for redirects after this feature is enabled; older click totals remain on active links, but historical visit dates and locations cannot be reconstructed.
+
+## Expiration and duplicate handling
+
+Expired links are removed from the links collection using MongoDB's TTL index. Before removing an expired link, the app keeps a small tombstone containing its short code and expiry date. This allows the redirect endpoint to keep returning **410 Gone** for 30 days after expiration even after the original link record has been deleted; after that retention period, the old code returns **404 Not Found**.
+
+When the same destination is shortened again by the same account or in the same anonymous browser, an active short link is reused. An expired link does not block creation of a new short link.
+
+## API
+
+### Authentication
+- `POST /api/auth/register` — create an account with name, email and password.
+- `POST /api/auth/login` — log in and receive a JWT.
+- `GET /api/auth/me` — get the current account (Bearer token required).
+
+Passwords are hashed with bcryptjs. Authenticated endpoints require an `Authorization: Bearer <token>` header. Tokens expire after seven days.
+
+### Links
+- `POST /api/links` — create/reuse a link; public, accepts `longUrl`, `ownerId` for anonymous browser ownership, optional `customAlias` and optional `expiresAt`.
+- `GET /api/links?ownerId=...` — list anonymous browser links or the authenticated user's links.
+- `PUT /api/links/:code` — update destination, alias and expiration (owner only).
+- `GET /api/links/:code/stats` — public link details and hit count.
+- `DELETE /api/links/:code` — delete a link (owner only).
+- `GET /:code` — atomically increments hits and responds with HTTP 302; expired links return HTTP 410.
+
+### Admin
+- `GET /api/admin/overview` — total active links/users, top accessed links, last-30-day daily visits and visitor countries (admin only).
+- `GET /api/admin/links?page=1&limit=50` — paginated list of all active shortened links across users and anonymous browsers (admin only).
+
+## Deployment
+
+Deploy the API to Render and frontend to Netlify. Set `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL`, `BASE_URL`, and `ADMIN_EMAIL` on the API. Add `IPINFO_TOKEN` if geographic analytics are needed. Set `VITE_API_URL` on the frontend. The short-link domain must route `/:code` requests to Express for redirects. Never commit `.env` or expose secrets in the frontend.
