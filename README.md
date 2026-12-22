@@ -52,7 +52,16 @@ When a shortening request cannot reach the API because of a network failure, Sho
 
 Offline requests are stored locally on the device and scoped to the current account or anonymous browser. When an anonymous user signs in, pending requests are moved to that account's queue. The app does not currently use Background Sync; it retries on the browser's online event, on app startup, or when the user selects **Sync now**.
 
-To test this feature locally, run `npm run build` and `npm run preview` in `frontend`, open the preview URL once while online, then use the browser's developer tools to switch the Network profile to **Offline**. Submit a URL and confirm that it appears under **Pending offline requests**. Restore the connection and select **Sync now** (or wait for the online event). A real short URL should appear only after the backend accepts it. The service worker is enabled for production builds, not the Vite development server.
+To test this feature locally, keep the backend running and temporarily configure `backend/.env` with `CLIENT_URL=http://localhost:5173,http://localhost:4173` and `BASE_URL=http://localhost:5000`, then restart the backend. In a frontend PowerShell terminal, run:
+
+```powershell
+$env:VITE_API_URL = "http://localhost:5000"
+npm run build
+Remove-Item Env:VITE_API_URL
+npm run preview
+```
+
+Open the preview URL (normally `http://localhost:4173`) once while online, then use the browser's developer tools to switch the Network profile to **Offline**. Submit a URL and confirm that it appears under **Pending offline requests**. Restore the connection and select **Sync now** (or wait for the online event). A real short URL should appear only after the backend accepts it. The service worker is enabled for production builds, not the Vite development server.
 
 ## Malicious-domain blocklist
 
