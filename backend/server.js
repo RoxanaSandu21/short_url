@@ -100,11 +100,15 @@ const publicUser = user => ({
   email: user.email,
   role: user.role || "user"
 });
-const output = (doc, req) => ({
+const output = (doc, req, ownerId = "") => ({
   code: doc.code,
   shortUrl: `${(process.env.BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "")}/${doc.code}`,
   longUrl: doc.longUrl,
   isShared: Boolean(doc.sharedUserIds?.length || doc.sharedOwnerIds?.length),
+  canManage: Boolean(
+    (req.userId && doc.userId?.toString() === req.userId) ||
+    (!doc.userId && ownerId && doc.ownerId === ownerId)
+  ),
   clicks: doc.clicks,
   expiresAt: doc.expiresAt,
   createdAt: doc.createdAt
@@ -150,7 +154,18 @@ async function requireAdmin(req, res, next) {
   }
 }
 
+// Management is reserved for the original owner. Sharing a destination grants
+// visibility, not permission to change or delete another person's short link.
 function ownerScope(req, ownerId) {
+  if (req.userId) {
+    const clauses = [{ userId: req.userId }];
+    if (ownerId) clauses.push({ ownerId, userId: { $exists: false } });
+    return { $or: clauses };
+  }
+  return { ownerId, userId: { $exists: false } };
+}
+
+function visibleScope(req, ownerId) {
   if (req.userId) {
     const clauses = [
       { userId: req.userId },
@@ -396,7 +411,7 @@ app.post("/api/links", optionalAuth, async (req, res, next) => {
     const normalizedUrl = parsed.toString();
     await removeExpiredDuplicates({}, normalizedUrl);
     const duplicate = await findOrShareExistingLink(normalizedUrl, req, ownerId);
-    if (duplicate) return res.json({ ...output(duplicate, req), reused: true });
+    if (duplicate) return res.json({ ...output(duplicate, req, ownerId), reused: true });
 
     let doc = null;
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -429,7 +444,7 @@ app.post("/api/links", optionalAuth, async (req, res, next) => {
         if (error.code === 11000) {
           // A parallel request may have created this destination first.
           const winner = await findOrShareExistingLink(normalizedUrl, req, ownerId);
-          if (winner) return res.json({ ...output(winner, req), reused: true });
+          if (winner) return res.json({ ...output(winner, req, ownerId), reused: true });
           if (customAlias) return res.status(409).json({ message: "That alias is already in use." });
           continue;
         }
@@ -438,7 +453,7 @@ app.post("/api/links", optionalAuth, async (req, res, next) => {
     }
 
     if (!doc) return res.status(503).json({ message: "Could not generate a unique code. Please try again." });
-    return res.status(201).json({ ...output(doc, req), reused: false });
+    return res.status(201).json({ ...output(doc, req, ownerId), reused: false });
   } catch (error) {
     next(error);
   }
@@ -450,8 +465,11 @@ app.get("/api/links", optionalAuth, async (req, res, next) => {
     if (!req.userId && (typeof ownerId !== "string" || ownerId.length < 8)) {
       return res.status(400).json({ message: "A valid browser ID is required to list anonymous links." });
     }
-    const docs = await Link.find(ownerScope(req, ownerId)).sort({ createdAt: -1 }).lean();
-    res.json(docs.map(doc => output(doc, req)));
+    const docs = await Link.find(visibleScope(req, ownerId))
+      .select("+ownerId")
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json(docs.map(doc => output(doc, req, ownerId)));
   } catch (error) {
     next(error);
   }
