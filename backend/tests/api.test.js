@@ -131,3 +131,17 @@ test("JSON bodies larger than the configured limit receive HTTP 413", async () =
     .expect(413);
   assert.equal(response.body.success, false);
 });
+
+test("shortening rejects non-string custom alias values", async () => {
+  const response = await supertest(app).post("/api/links")
+    .send({ longUrl: "https://example.com", ownerId: "browser-owner-123", customAlias: 123 }).expect(400);
+  assert.equal(response.body.success, false);
+  assert.match(response.body.message, /alias/i);
+});
+
+test("shortening rejects non-string expiration values", async () => {
+  const response = await supertest(app).post("/api/links")
+    .send({ longUrl: "https://example.com", ownerId: "browser-owner-123", expiresAt: 123 }).expect(400);
+  assert.equal(response.body.success, false);
+  assert.match(response.body.message, /expiration/i);
+});

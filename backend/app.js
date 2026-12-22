@@ -420,10 +420,12 @@ const linkCreateHandlers = [optionalAuth, async (req, res, next) => {
     if (!req.userId && (typeof ownerId !== "string" || ownerId.length < 8 || ownerId.length > 100)) {
       return res.status(400).json({ message: "A valid browser ID is required for anonymous links." });
     }
-    if (expiresAt && (!Number.isFinite(Date.parse(expiresAt)) || new Date(expiresAt) <= new Date())) {
-      return res.status(400).json({ message: "Expiration must be a future date." });
+    if (expiresAt !== undefined && expiresAt !== null && expiresAt !== "" &&
+        (typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt)) || new Date(expiresAt) <= new Date())) {
+      return res.status(400).json({ message: "Expiration must be a valid future date." });
     }
-    if (customAlias && (typeof customAlias !== "string" || !ALIAS.test(customAlias))) {
+    if (customAlias !== undefined && customAlias !== null && customAlias !== "" &&
+        (typeof customAlias !== "string" || !ALIAS.test(customAlias))) {
       return res.status(400).json({ message: "Alias must be 3–30 letters, numbers, hyphens or underscores." });
     }
 
@@ -508,8 +510,9 @@ const linkUpdateHandlers = [optionalAuth, async (req, res, next) => {
     }
     const { longUrl, customAlias, expiresAt, ownerId } = req.body;
     if (!isValidUrl(longUrl)) return res.status(400).json({ message: "Enter a valid HTTP or HTTPS URL." });
-    if (expiresAt && (!Number.isFinite(Date.parse(expiresAt)) || new Date(expiresAt) <= new Date())) {
-      return res.status(400).json({ message: "Expiration must be a future date." });
+    if (expiresAt !== undefined && expiresAt !== null && expiresAt !== "" &&
+        (typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt)) || new Date(expiresAt) <= new Date())) {
+      return res.status(400).json({ message: "Expiration must be a valid future date." });
     }
     if (customAlias !== undefined && customAlias !== "" &&
         (typeof customAlias !== "string" || !ALIAS.test(customAlias))) {
@@ -601,7 +604,7 @@ const linkDeleteHandlers = [optionalAuth, async (req, res, next) => {
       return res.status(400).json({ message: "Invalid short code." });
     }
     const ownerId = req.query.ownerId;
-    if (!req.userId && (typeof ownerId !== "string" || ownerId.length < 8)) {
+    if (!req.userId && (typeof ownerId !== "string" || ownerId.length < 8 || ownerId.length > 100)) {
       return res.status(400).json({ message: "A valid browser ID is required." });
     }
     const deleted = await Link.findOneAndDelete({ code: req.params.code, ...ownerScope(req, ownerId) });
