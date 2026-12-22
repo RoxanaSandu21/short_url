@@ -62,6 +62,7 @@ Passwords are hashed with bcryptjs. Authenticated endpoints require an `Authoriz
 
 ### Admin
 - `GET /api/admin/overview` — total active links/users, top accessed links, last-30-day daily visits and visitor countries (admin only).
+- `GET /api/admin/links?page=1&limit=50` — paginated list of all active shortened links across users and anonymous browsers (admin only).
 
 ## Deployment
 
