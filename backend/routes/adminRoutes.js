@@ -1,3 +1,8 @@
 import { Router } from "express";
-const router = Router();
-export default router;
+
+export default function createAdminRouter(handlers) {
+  const router = Router();
+  router.get("/api/admin/overview", ...handlers.overview);
+  router.get("/api/admin/links", ...handlers.links);
+  return router;
+}

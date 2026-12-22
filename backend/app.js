@@ -11,11 +11,11 @@ import jwt from "jsonwebtoken";
 import validator from "validator";
 import { rateLimit } from "express-rate-limit";
 import { User, Link, ExpiredCode, LinkVisit } from "./models/index.js";
-import authRouter from "./routes/authRoutes.js";
-import linkRouter from "./routes/linkRoutes.js";
-import adminRouter from "./routes/adminRoutes.js";
-import redirectRouter from "./routes/redirectRoutes.js";
-import systemRouter from "./routes/systemRoutes.js";
+import createAuthRouter from "./routes/authRoutes.js";
+import createLinkRouter from "./routes/linkRoutes.js";
+import createAdminRouter from "./routes/adminRoutes.js";
+import createRedirectRouter from "./routes/redirectRoutes.js";
+import createSystemRouter from "./routes/systemRoutes.js";
 import { apiResponseEnvelope } from "./middleware/apiResponse.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
@@ -331,9 +331,9 @@ async function findOrShareExistingLink(normalizedUrl, req, ownerId) {
   return (await Link.findById(link._id).select("+ownerId")) || link;
 }
 
-systemRouter.get("/api/health", (req, res) => res.json({ status: "ok" }));
+const systemHealthHandlers = [(req, res) => res.json({ status: "ok" })];
 
-authRouter.post("/api/auth/register", async (req, res, next) => {
+const authRegisterHandlers = [async (req, res, next) => {
   try {
     const { name, email, password } = req.body;
     if (typeof name !== "string" || name.trim().length < 2 || name.trim().length > 60) {
@@ -358,9 +358,9 @@ authRouter.post("/api/auth/register", async (req, res, next) => {
     if (error.code === 11000) return res.status(409).json({ message: "An account with this email already exists." });
     next(error);
   }
-});
+}];
 
-authRouter.post("/api/auth/login", async (req, res, next) => {
+const authLoginHandlers = [async (req, res, next) => {
   try {
     const { email, password } = req.body;
     if (typeof email !== "string" || !validator.isEmail(email) ||
@@ -375,9 +375,9 @@ authRouter.post("/api/auth/login", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}];
 
-authRouter.get("/api/auth/me", requireAuth, async (req, res, next) => {
+const authMeHandlers = [requireAuth, async (req, res, next) => {
   try {
     const user = await User.findById(req.userId);
     if (!user) return res.status(401).json({ message: "Account not found. Please log in again." });
@@ -385,10 +385,10 @@ authRouter.get("/api/auth/me", requireAuth, async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}];
 
 // Anonymous links made in the current browser can be claimed when its owner signs in.
-linkRouter.post("/api/links/claim-legacy", requireAuth, async (req, res, next) => {
+const linkClaimLegacyHandlers = [requireAuth, async (req, res, next) => {
   try {
     const { ownerId } = req.body;
     if (typeof ownerId !== "string" || ownerId.length < 8 || ownerId.length > 100) {
@@ -412,11 +412,11 @@ linkRouter.post("/api/links/claim-legacy", requireAuth, async (req, res, next) =
   } catch (error) {
     next(error);
   }
-});
+}];
 
 // Link creation is intentionally public. Signed-in users get account ownership;
 // anonymous visitors get browser ownership through ownerId.
-linkRouter.post("/api/links", optionalAuth, async (req, res, next) => {
+const linkCreateHandlers = [optionalAuth, async (req, res, next) => {
   try {
     const { longUrl, customAlias, expiresAt } = req.body;
     const ownerId = req.body.ownerId;
@@ -487,9 +487,9 @@ linkRouter.post("/api/links", optionalAuth, async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}];
 
-linkRouter.get("/api/links", optionalAuth, async (req, res, next) => {
+const linkListHandlers = [optionalAuth, async (req, res, next) => {
   try {
     const { ownerId } = req.query;
     if (!req.userId && (typeof ownerId !== "string" || ownerId.length < 8 || ownerId.length > 100)) {
@@ -503,9 +503,9 @@ linkRouter.get("/api/links", optionalAuth, async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}];
 
-linkRouter.put("/api/links/:code", optionalAuth, async (req, res, next) => {
+const linkUpdateHandlers = [optionalAuth, async (req, res, next) => {
   try {
     if (typeof req.params.code !== "string" || !ALIAS.test(req.params.code)) {
       return res.status(400).json({ message: "Invalid short code." });
@@ -569,9 +569,9 @@ linkRouter.put("/api/links/:code", optionalAuth, async (req, res, next) => {
     if (error.code === 11000) return res.status(409).json({ message: "That alias is already in use." });
     next(error);
   }
-});
+}];
 
-linkRouter.get("/api/links/:code/stats", async (req, res, next) => {
+const linkStatsHandlers = [async (req, res, next) => {
   try {
     if (typeof req.params.code !== "string" || !ALIAS.test(req.params.code)) {
       return res.status(400).json({ message: "Invalid short code." });
@@ -597,9 +597,9 @@ linkRouter.get("/api/links/:code/stats", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}];
 
-linkRouter.delete("/api/links/:code", optionalAuth, async (req, res, next) => {
+const linkDeleteHandlers = [optionalAuth, async (req, res, next) => {
   try {
     if (typeof req.params.code !== "string" || !ALIAS.test(req.params.code)) {
       return res.status(400).json({ message: "Invalid short code." });
@@ -615,9 +615,9 @@ linkRouter.delete("/api/links/:code", optionalAuth, async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}];
 
-adminRouter.get("/api/admin/overview", requireAuth, requireAdmin, async (req, res, next) => {
+const adminOverviewHandlers = [requireAuth, requireAdmin, async (req, res, next) => {
   try {
     const now = new Date();
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
@@ -672,9 +672,9 @@ adminRouter.get("/api/admin/overview", requireAuth, requireAdmin, async (req, re
   } catch (error) {
     next(error);
   }
-});
+}];
 
-adminRouter.get("/api/admin/links", requireAuth, requireAdmin, async (req, res, next) => {
+const adminAdminLinksHandlers = [requireAuth, requireAdmin, async (req, res, next) => {
   try {
     const rawPage = req.query.page;
     const rawLimit = req.query.limit;
@@ -711,9 +711,9 @@ adminRouter.get("/api/admin/links", requireAuth, requireAdmin, async (req, res, 
   } catch (error) {
     next(error);
   }
-});
+}];
 
-redirectRouter.get("/:code", async (req, res, next) => {
+const redirectRedirectHandlers = [async (req, res, next) => {
   try {
     if (typeof req.params.code !== "string" || !ALIAS.test(req.params.code)) {
       return res.status(400).json({ message: "Invalid short code." });
@@ -736,7 +736,27 @@ redirectRouter.get("/:code", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+}];
+
+const systemRouter = createSystemRouter({ health: systemHealthHandlers });
+const authRouter = createAuthRouter({
+  register: authRegisterHandlers,
+  login: authLoginHandlers,
+  me: authMeHandlers
 });
+const linkRouter = createLinkRouter({
+  claimLegacy: linkClaimLegacyHandlers,
+  create: linkCreateHandlers,
+  list: linkListHandlers,
+  update: linkUpdateHandlers,
+  stats: linkStatsHandlers,
+  remove: linkDeleteHandlers
+});
+const adminRouter = createAdminRouter({
+  overview: adminOverviewHandlers,
+  links: adminAdminLinksHandlers
+});
+const redirectRouter = createRedirectRouter({ redirect: redirectRedirectHandlers });
 
 app.use(systemRouter);
 app.use(authRouter);

@@ -1,3 +1,7 @@
 import { Router } from "express";
-const router = Router();
-export default router;
+
+export default function createRedirectRouter(handlers) {
+  const router = Router();
+  router.get("/:code", ...handlers.redirect);
+  return router;
+}

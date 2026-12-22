@@ -1,3 +1,7 @@
 import { Router } from "express";
-const router = Router();
-export default router;
+
+export default function createSystemRouter(handlers) {
+  const router = Router();
+  router.get("/api/health", ...handlers.health);
+  return router;
+}
