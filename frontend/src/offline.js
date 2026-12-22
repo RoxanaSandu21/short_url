@@ -82,6 +82,7 @@ export function offlineScopeKey(user) {
 export function isNetworkError(error) {
   if (error?.status) return false;
   return navigator.onLine === false ||
+    error?.code === "ERR_NETWORK" ||
     error?.name === "TypeError" ||
     error?.name === "NetworkError";
 }

@@ -1,49 +1,53 @@
-name: Build and syntax checks
+name: Build and test
 
 on:
   push:
     branches:
       - main
-      - feature/user-accounts
+      - compliance-baseline
   pull_request:
     branches:
       - main
+
+permissions:
+  contents: read
 
 jobs:
   backend:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Set up Node.js
+      - uses: actions/checkout@v4
+      - name: Set up Node.js 24 LTS
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - name: Install backend dependencies
         working-directory: backend
         run: npm install
-      - name: Check backend JavaScript syntax
-        run: node --check backend/server.js
-      - name: Run backend unit tests
+      - name: Check backend syntax
+        run: node --check backend/app.js && node --check backend/server.js
+      - name: Run Supertest API suite
         working-directory: backend
         run: npm test
 
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Set up Node.js
+      - uses: actions/checkout@v4
+      - name: Set up Node.js 24 LTS
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm ci
+        run: npm install
+      - name: Run Vitest and React Testing Library
+        working-directory: frontend
+        run: npm test
       - name: Build frontend
         working-directory: frontend
         run: npm run build

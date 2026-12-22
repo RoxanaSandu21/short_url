@@ -2,9 +2,13 @@
 
 React + Vite + Tailwind CSS frontend, Express 5 API and MongoDB Atlas persistence.
 
+## Project documentation
+
+The full architecture, data model, API endpoint/status-code reference, installation steps, environment variables and deployment notes are documented in [docs/PROJECT.md](docs/PROJECT.md).
+
 ## Run locally
 
-1. Install Node.js 20.19+ and create a MongoDB Atlas database.
+1. Install Node.js 24 LTS and create a MongoDB Atlas database.
 2. In `backend`, run `npm install`, copy `.env.example` to `.env`, set `MONGODB_URI` and a long random `JWT_SECRET`, then run `npm run dev`.
 3. In `frontend`, run `npm install` and `npm run dev`.
 4. Open http://localhost:5173.
