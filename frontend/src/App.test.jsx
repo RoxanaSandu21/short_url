@@ -94,3 +94,67 @@ describe("Shortly application", () => {
     expect(urlInput.checkValidity()).toBe(false);
   });
 });
+
+  it("validates custom aliases in the browser before sending a request", async () => {
+    renderApp();
+    const aliasInput = await screen.findByLabelText(/custom alias/i);
+    fireEvent.change(aliasInput, { target: { value: "invalid alias!" } });
+    expect(aliasInput.checkValidity()).toBe(false);
+    expect(axiosRequest).not.toHaveBeenCalled();
+  });
+
+  it("renders the empty state when My Links has no saved links", async () => {
+    axiosRequest.mockResolvedValue({ status: 200, data: { success: true, data: [] } });
+    renderApp("/my-links");
+    expect(await screen.findByText(/no links yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/your shortened urls will appear here/i)).toBeInTheDocument();
+  });
+
+  it("renders link statistics returned by the API", async () => {
+    axiosRequest.mockResolvedValue({
+      status: 200,
+      data: { success: true, data: {
+        code: "abc1234",
+        shortUrl: "https://shortly-api.onrender.com/abc1234",
+        longUrl: "https://example.com/article",
+        clicks: 23,
+        createdAt: "2026-12-22T10:00:00.000Z",
+        expiresAt: null,
+        isExpired: false
+      } }
+    });
+    renderApp("/abc1234/stats");
+    expect(await screen.findByText(/link statistics/i)).toBeInTheDocument();
+    expect(screen.getByText("23")).toBeInTheDocument();
+    expect(screen.getByText("https://example.com/article")).toBeInTheDocument();
+  });
+
+  it("shows a clear not-found state when statistics lookup fails", async () => {
+    axiosRequest.mockRejectedValue({
+      code: "ERR_BAD_REQUEST",
+      response: { status: 404, data: { success: false, message: "Short link not found." } }
+    });
+    renderApp("/missing/stats");
+    expect(await screen.findByText(/link not found/i)).toBeInTheDocument();
+    expect(screen.getByText("Short link not found.")).toBeInTheDocument();
+  });
+
+  it("renders the registration form with password requirements", async () => {
+    renderApp("/register");
+    expect(await screen.findByLabelText(/^name$/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/email address/i)).toHaveAttribute("type", "email");
+    expect(screen.getByLabelText(/password/i)).toHaveAttribute("minLength", "8");
+  });
+
+  it("shows server-side registration errors to the user", async () => {
+    axiosRequest.mockRejectedValue({
+      code: "ERR_BAD_REQUEST",
+      response: { status: 409, data: { success: false, message: "An account with this email already exists." } }
+    });
+    renderApp("/register");
+    fireEvent.change(await screen.findByLabelText(/^name$/i), { target: { value: "Roxana" } });
+    fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: "roxana@example.com" } });
+    fireEvent.change(screen.getByLabelText(/password/i), { target: { value: "valid-password" } });
+    fireEvent.submit(screen.getByLabelText(/^name$/i).closest("form"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/already exists/i);
+  });
