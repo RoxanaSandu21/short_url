@@ -64,8 +64,8 @@ async function runTransaction(storeName, mode, action) {
   });
 }
 
-function notify(eventName = OFFLINE_DATA_CHANGED) {
-  window.dispatchEvent(new CustomEvent(eventName));
+function notify(eventName = OFFLINE_DATA_CHANGED, detail = undefined) {
+  window.dispatchEvent(new CustomEvent(eventName, { detail }));
 }
 
 export function offlineScopeKey(user) {
@@ -164,6 +164,7 @@ export async function syncPendingRequests(scopeKey, createLink) {
 
   const syncPromise = (async () => {
     let synced = 0;
+    const syncedLinks = [];
     const records = await listPendingRequests(scopeKey);
 
     for (const record of records) {
@@ -173,12 +174,13 @@ export async function syncPendingRequests(scopeKey, createLink) {
       await updatePendingRequest(record.id, { status: "syncing", lastError: "" });
 
       try {
-        await createLink({
+        const link = await createLink({
           longUrl: record.longUrl,
           customAlias: record.customAlias || undefined,
           expiresAt: record.expiresAt || null
         });
         await deletePendingRequest(record.id);
+        syncedLinks.push({ pendingId: record.id, ...link });
         synced += 1;
       } catch (error) {
         const needsAttention = [400, 409, 422].includes(error.status);
@@ -188,11 +190,11 @@ export async function syncPendingRequests(scopeKey, createLink) {
         });
 
         // A network or rate-limit failure should pause the queue; don't hammer the API.
-        if (isNetworkError(error) || !error.status || error.status >= 500 || error.status === 429) break;
+        if (isNetworkError(error) || [401, 403, 429].includes(error.status) || !error.status || error.status >= 500) break;
       }
     }
 
-    if (synced > 0) notify(LINKS_UPDATED);
+    if (synced > 0) notify(LINKS_UPDATED, { links: syncedLinks });
     const remaining = await listPendingRequests(scopeKey);
     return { synced, pending: remaining.length };
   })();
