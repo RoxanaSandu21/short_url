@@ -80,8 +80,10 @@ export function offlineScopeKey(user) {
 }
 
 export function isNetworkError(error) {
+  if (error?.status) return false;
   return navigator.onLine === false ||
-    (!error?.status && (error?.name === "TypeError" || error?.name === "NetworkError"));
+    error?.name === "TypeError" ||
+    error?.name === "NetworkError";
 }
 
 export async function savePendingRequest(record) {
