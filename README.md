@@ -44,6 +44,35 @@ Expired links are removed from the links collection using MongoDB's TTL index. B
 
 When the same normalized destination is shortened by any account or browser, the active short link is reused globally. Each additional account/browser is granted read access to that shared link, so it appears in their **My links** list. Only the original account/browser owner can edit or delete it. A sparse unique database index on the canonical destination key protects global reuse when requests arrive at nearly the same time. Changes or deletion by the original owner affect all users who use that code. An expired link does not block creation of a new short link.
 
+## Offline shortening and synchronization
+
+Shortly caches its app shell and static frontend assets through a service worker. After the app has been opened once while online, the interface can load while offline. The **My links** page also uses an IndexedDB cache to display links previously loaded on that browser/device.
+
+When a shortening request cannot reach the API because of a network failure, Shortly stores the request in IndexedDB. It appears under **Pending offline requests** and does not receive a fake short URL. When the browser is online again, or the app is opened, the client sends the queued requests to the API. A real short URL is shown only after the backend confirms creation or reuse. HTTP validation conflicts (for example, an alias already in use or a blocked domain) are marked **Needs attention**. Discard the item and submit a corrected request from the home page, or retry it after the underlying issue is resolved.
+
+Offline requests are stored locally on the device and scoped to the current account or anonymous browser. When an anonymous user signs in, pending requests are moved to that account's queue. The app does not currently use Background Sync; it retries on the browser's online event, on app startup, or when the user selects **Sync now**.
+
+To test this feature locally, keep the backend running and temporarily configure `backend/.env` with `CLIENT_URL=http://localhost:5173,http://localhost:4173` and `BASE_URL=http://localhost:5000`, then restart the backend. In a frontend PowerShell terminal, run:
+
+```powershell
+$env:VITE_API_URL = "http://localhost:5000"
+npm run build
+Remove-Item Env:VITE_API_URL
+npm run preview
+```
+
+Open the preview URL (normally `http://localhost:4173`) once while online, then use the browser's developer tools to switch the Network profile to **Offline**. Submit a URL and confirm that it appears under **Pending offline requests**. Restore the connection and select **Sync now** (or wait for the online event). A real short URL should appear only after the backend accepts it. The service worker is enabled for production builds, not the Vite development server.
+
+## Malicious-domain blocklist
+
+The backend checks destination hostnames when a link is created or edited. It also checks again before redirecting, so a link created before a domain was listed can be blocked later. Exact hostnames and their subdomains are matched after case and IDN normalization. A blocked create/update receives HTTP **422**; an existing link whose destination is later blocked responds with HTTP **451**.
+
+The curated list is maintained in `backend/data/blocked-domains.json`. Add one base hostname per entry, without a scheme, path or wildcard. The two `.invalid` entries included in the repository are **test-only examples**, not real malicious domains; replace them with reviewed indicators before relying on the list.
+
+For automatic updates, obtain an authenticated hostfile feed URL from URLhaus and set `URLHAUS_HOSTFILE_URL` in the backend environment. URLhaus requires an Auth-Key to download its datasets. The backend refreshes the feed every six hours by default and retains the last successfully loaded list when a refresh fails. Keep the feed URL private and never commit it. The URLhaus hostfile focuses on malware-distribution hostnames; it is not a comprehensive phishing or malicious-site detector.
+
+A blocklist can have false positives and false negatives. It reduces exposure to known threats but does not guarantee that every destination is safe. For URLhaus documentation and access, see https://urlhaus.abuse.ch/api/.
+
 ## API
 
 ### Authentication

@@ -5,6 +5,22 @@ import {
   BarChart3, Globe, LoaderCircle, LogOut, Menu, MousePointerClick, Pencil, QrCode, ShieldCheck, Trash2, TrendingUp, Users, X, Zap
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import {
+  deletePendingRequest,
+  getCachedLinks,
+  isNetworkError,
+  listPendingRequests,
+  LINKS_UPDATED,
+  movePendingScope,
+  offlineScopeKey,
+  requestPendingSync,
+  saveCachedLinks,
+  savePendingRequest,
+  SYNC_REQUESTED,
+  syncPendingRequests,
+  updatePendingRequest,
+  OFFLINE_DATA_CHANGED
+} from "./offline.js";
 
 const API = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const TOKEN_KEY = "shortly-token";
@@ -37,7 +53,11 @@ async function request(path, options = {}) {
   });
   if (response.status === 204) return null;
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.message || "Request failed.");
+  if (!response.ok) {
+    const error = new Error(data.message || "Request failed.");
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -112,6 +132,17 @@ function Nav({ user, onLogout }) {
 function Result({ link }) {
   const [copied, setCopied] = useState(false);
   const [qr, setQr] = useState(false);
+
+  if (link.pending) {
+    return (
+      <section className="animate-rise rounded-2xl border border-amber-200 bg-amber-50 p-5 sm:p-6">
+        <p className="mb-2 text-xs font-bold uppercase tracking-widest text-amber-700">Saved for offline synchronization</p>
+        <p className="break-all font-semibold text-slate-800">{link.longUrl}</p>
+        <p className="mt-3 text-sm text-amber-800">This request is saved on this device. It does not have a working short URL yet. Shortly will create the real short link when the server is reachable again.</p>
+        <p className="mt-3 text-xs text-amber-700">You can see its synchronization status in My links.</p>
+      </section>
+    );
+  }
   async function copy() {
     await navigator.clipboard.writeText(link.shortUrl);
     setCopied(true);
@@ -134,7 +165,7 @@ function Result({ link }) {
   );
 }
 
-function Home({ user }) {
+function Home({ user, online }) {
   const [url, setUrl] = useState("");
   const [alias, setAlias] = useState("");
   const [expiry, setExpiry] = useState("");
@@ -142,19 +173,46 @@ function Home({ user }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    function handleLinksUpdated(event) {
+      const match = event.detail?.links?.find(item => item.pendingId === result?.id);
+      if (!match) return;
+      const { pendingId, ...link } = match;
+      setResult(link);
+    }
+
+    window.addEventListener(LINKS_UPDATED, handleLinksUpdated);
+    return () => window.removeEventListener(LINKS_UPDATED, handleLinksUpdated);
+  }, [result?.id]);
+
   async function submit(event) {
     event.preventDefault();
     setError("");
     setResult(null);
     setBusy(true);
+    const requestData = {
+      longUrl: url.trim(),
+      customAlias: alias.trim() || undefined,
+      expiresAt: expiry ? new Date(expiry).toISOString() : null
+    };
     try {
-      setResult(await api.create({
-        longUrl: url.trim(),
-        customAlias: alias.trim() || undefined,
-        expiresAt: expiry ? new Date(expiry).toISOString() : null
-      }));
+      setResult(await api.create(requestData));
     } catch (err) {
-      setError(err.message);
+      if (isNetworkError(err)) {
+        try {
+          const pending = await savePendingRequest({
+            id: crypto.randomUUID(),
+            scopeKey: offlineScopeKey(user),
+            ...requestData
+          });
+          setResult({ pending: true, id: pending.id, longUrl: requestData.longUrl });
+          setError("");
+        } catch (storageError) {
+          setError(storageError.message || "Could not save this request for offline synchronization.");
+        }
+      } else {
+        setError(err.message);
+      }
     } finally {
       setBusy(false);
     }
@@ -170,6 +228,7 @@ function Home({ user }) {
           <p className="mx-auto mt-6 max-w-xl text-base leading-7 text-slate-600 sm:text-lg">Turn long, messy URLs into clean links that are easy to share, track and remember.</p>
           <form onSubmit={submit} className="mx-auto mt-10 max-w-2xl rounded-3xl border border-slate-200 bg-white p-3 text-left shadow-2xl shadow-slate-900/10 sm:p-5">
             <label htmlFor="url" className="mb-2 block text-sm font-semibold text-slate-700">Paste your long URL</label>
+            {!online && <p className="mb-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">You're offline. New shortening requests will be saved on this device and synchronized when the server is reachable.</p>}
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-indigo-400 focus-within:ring-4 focus-within:ring-indigo-100">
                 <Link2 size={18} className="shrink-0 text-slate-400"/>
@@ -178,7 +237,7 @@ function Home({ user }) {
               <button disabled={busy} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60">{busy ? "Creating..." : "Shorten URL"} <ArrowRight size={17}/></button>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div><label htmlFor="alias" className="mb-1.5 block text-xs font-semibold text-slate-600">Custom alias <span className="font-normal text-slate-400">(optional)</span></label><input id="alias" value={alias} onChange={e => setAlias(e.target.value)} minLength={3} maxLength={30} pattern="[A-Za-z0-9_-]{3,30}" title="Use 3–30 letters, numbers, hyphens or underscores." placeholder="e.g. campus-2026" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
+              <div><label htmlFor="alias" className="mb-1.5 block text-xs font-semibold text-slate-600">Custom alias <span className="font-normal text-slate-400">(optional)</span></label><input id="alias" value={alias} onChange={e => setAlias(e.target.value)} minLength={3} maxLength={30} pattern="(?:[A-Za-z0-9_]|-){3,30}" title="Use 3–30 letters, numbers, hyphens or underscores." placeholder="e.g. campus-2026" className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
               <div><label htmlFor="expiry" className="mb-1.5 block text-xs font-semibold text-slate-600">Expiration date <span className="font-normal text-slate-400">(optional)</span></label><input id="expiry" type="datetime-local" min={minLocalDateTime()} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-600 outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"/></div>
             </div>
             {!user && <div className="mt-4 rounded-xl bg-indigo-50 px-4 py-3 text-sm text-indigo-800">You can shorten links without an account. <Link to="/register" className="font-bold underline">Create an account</Link> to sync your links across devices and manage them from your account.</div>}
@@ -274,7 +333,7 @@ function EditLink({ item, onSave, onCancel }) {
       <div className="grid gap-3">
         <div><label className="mb-1 block text-xs font-bold text-slate-600">Destination URL</label><input type="url" required value={url} onChange={e => setUrl(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div><label className="mb-1 block text-xs font-bold text-slate-600">Short link alias</label><input required minLength={3} maxLength={30} pattern="[A-Za-z0-9_-]{3,30}" title="Use 3–30 letters, numbers, hyphens or underscores." value={alias} onChange={e => setAlias(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
+          <div><label className="mb-1 block text-xs font-bold text-slate-600">Short link alias</label><input required minLength={3} maxLength={30} pattern="(?:[A-Za-z0-9_]|-){3,30}" title="Use 3–30 letters, numbers, hyphens or underscores." value={alias} onChange={e => setAlias(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
           <div><label className="mb-1 block text-xs font-bold text-slate-600">Expiration date</label><input type="datetime-local" min={minLocalDateTime()} value={expiry} onChange={e => setExpiry(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400"/></div>
         </div>
       </div>
@@ -284,19 +343,114 @@ function EditLink({ item, onSave, onCancel }) {
   );
 }
 
-function MyLinks({ user }) {
+function MyLinks({ user, online }) {
   const [links, setLinks] = useState([]);
+  const [pending, setPending] = useState([]);
+  const [offlineNotice, setOfflineNotice] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
   const [editing, setEditing] = useState("");
+  const scopeKey = offlineScopeKey(user);
 
   useEffect(() => {
-    setLoading(true);
-    setError("");
+    let active = true;
     setLinks([]);
-    api.list().then(setLinks).catch(err => setError(err.message)).finally(() => setLoading(false));
-  }, [user?.id]);
+    setPending([]);
+    setOfflineNotice(false);
+
+    async function refreshPending() {
+      try {
+        const records = await listPendingRequests(scopeKey);
+        if (active) setPending(records);
+      } catch (err) {
+        if (active) setError(err.message);
+      }
+    }
+
+    async function refreshLinks() {
+      if (!navigator.onLine) {
+        try {
+          const cached = await getCachedLinks(scopeKey);
+          if (active) {
+            setLinks(cached);
+            setOfflineNotice(true);
+          }
+        } catch (err) {
+          if (active) setError(err.message);
+        }
+        if (active) setLoading(false);
+        return;
+      }
+
+      try {
+        const current = await api.list();
+        await saveCachedLinks(scopeKey, current);
+        if (active) {
+          setLinks(current);
+          setOfflineNotice(false);
+          setError("");
+        }
+      } catch (err) {
+        if (isNetworkError(err)) {
+          try {
+            const cached = await getCachedLinks(scopeKey);
+            if (active) {
+              setLinks(cached);
+              setOfflineNotice(true);
+            }
+          } catch (storageError) {
+            if (active) setError(storageError.message);
+          }
+        } else if (active) {
+          setError(err.message);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    async function load() {
+      setLoading(true);
+      setError("");
+      try {
+        const [records, cached] = await Promise.all([
+          listPendingRequests(scopeKey),
+          getCachedLinks(scopeKey)
+        ]);
+        if (!active) return;
+        setPending(records);
+        if (!navigator.onLine) {
+          setLinks(cached);
+          setOfflineNotice(true);
+          setLoading(false);
+          return;
+        }
+      } catch (err) {
+        if (active) setError(err.message);
+      }
+      await refreshLinks();
+    }
+
+    const handleOfflineData = () => { void refreshPending(); };
+    const handleLinksUpdated = () => {
+      void refreshPending();
+      void refreshLinks();
+    };
+    const handleOnline = () => { void refreshLinks(); };
+
+    void load();
+    window.addEventListener(OFFLINE_DATA_CHANGED, handleOfflineData);
+    window.addEventListener(LINKS_UPDATED, handleLinksUpdated);
+    window.addEventListener("online", handleOnline);
+
+    return () => {
+      active = false;
+      window.removeEventListener(OFFLINE_DATA_CHANGED, handleOfflineData);
+      window.removeEventListener(LINKS_UPDATED, handleLinksUpdated);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [scopeKey]);
 
   async function copy(item) {
     await navigator.clipboard.writeText(item.shortUrl);
@@ -330,7 +484,41 @@ function MyLinks({ user }) {
         <div><p className="text-sm font-bold uppercase tracking-widest text-indigo-600">Your workspace</p><h1 className="mt-2 text-3xl font-black sm:text-4xl">My links</h1><p className="mt-2 text-slate-500">{user ? "Your account links and links saved in this browser." : "Links created in this browser. Log in to sync them across devices."}</p></div>
         <Link to="/" className="inline-flex h-11 items-center gap-2 self-start rounded-xl bg-indigo-600 px-5 text-sm font-bold text-white hover:bg-indigo-700"><Link2 size={17}/> Create a link</Link>
       </div>
+      {offlineNotice && <p className="mt-6 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">You're offline or the API is unreachable. Showing the links cached on this device. Pending requests will appear separately below.</p>}
       {error && <p className="mt-6 rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p>}
+      {pending.length > 0 && (
+        <section className="mt-6 overflow-hidden rounded-2xl border border-amber-200 bg-amber-50/60">
+          <div className="flex flex-col justify-between gap-3 border-b border-amber-100 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+            <div>
+              <h2 className="font-bold text-amber-950">Pending offline requests ({pending.length})</h2>
+              <p className="mt-1 text-xs text-amber-800">These URLs do not have working short links yet. They will be created after synchronization succeeds.</p>
+            </div>
+            <button disabled={!online} onClick={requestPendingSync} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-900 disabled:opacity-50">Sync now</button>
+          </div>
+          <div className="divide-y divide-amber-100">
+            {pending.map(item => (
+              <article key={item.id} className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+                <div className="min-w-0 flex-1">
+                  <p className="break-all text-sm font-semibold text-slate-800">{item.longUrl}</p>
+                  <p className="mt-1 text-xs font-semibold text-amber-800">
+                    {item.status === "syncing" ? "Synchronizing..." :
+                      item.status === "needs-attention" ? "Needs attention" :
+                      online ? "Waiting to synchronize" : "Waiting for an internet connection"}
+                  </p>
+                  {item.lastError && <p className="mt-1 text-xs text-rose-700">{item.lastError}</p>}
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <button onClick={async () => {
+                    await updatePendingRequest(item.id, { status: "pending", lastError: "" });
+                    requestPendingSync();
+                  }} disabled={!online || item.status === "syncing"} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 disabled:opacity-50">Retry</button>
+                  <button onClick={() => deletePendingRequest(item.id)} className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700">Discard</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       <section className="mt-9 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {loading ? <div className="flex items-center justify-center gap-2 p-16 text-slate-500"><LoaderCircle className="animate-spin"/> Loading links...</div> :
         links.length === 0 ? <div className="px-6 py-20 text-center"><Link2 size={28} className="mx-auto text-indigo-600"/><h2 className="mt-4 font-bold">No links yet</h2><p className="mt-2 text-sm text-slate-500">Your shortened URLs will appear here.</p><Link to="/" className="mt-4 inline-block font-semibold text-indigo-600">Shorten your first URL →</Link></div> :
@@ -530,6 +718,36 @@ function NotFound() {
 export default function App() {
   const [user, setUser] = useState(null);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [online, setOnline] = useState(() => navigator.onLine);
+
+  useEffect(() => {
+    const updateOnlineState = () => setOnline(navigator.onLine);
+    window.addEventListener("online", updateOnlineState);
+    window.addEventListener("offline", updateOnlineState);
+    return () => {
+      window.removeEventListener("online", updateOnlineState);
+      window.removeEventListener("offline", updateOnlineState);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (checkingSession) return;
+
+    const scopeKey = offlineScopeKey(user);
+    const synchronize = () => {
+      if (!navigator.onLine) return;
+      void syncPendingRequests(scopeKey, data => api.create(data))
+        .catch(error => console.warn("Offline link synchronization failed:", error.message));
+    };
+
+    synchronize();
+    window.addEventListener("online", synchronize);
+    window.addEventListener(SYNC_REQUESTED, synchronize);
+    return () => {
+      window.removeEventListener("online", synchronize);
+      window.removeEventListener(SYNC_REQUESTED, synchronize);
+    };
+  }, [checkingSession, user?.id]);
 
   useEffect(() => {
     const token = localStorage.getItem(TOKEN_KEY);
@@ -549,12 +767,18 @@ export default function App() {
     const previousBrowserId = localStorage.getItem("shortly-owner-id");
     if (previousBrowserId) {
       try {
+        await movePendingScope(`browser:${previousBrowserId}`, `user:${result.user.id}`);
+      } catch (error) {
+        console.warn("Could not move offline requests to the account:", error.message);
+      }
+      try {
         await api.claimLegacy(previousBrowserId);
         localStorage.removeItem("shortly-owner-id");
       } catch (error) {
         console.warn("Could not import previous browser links:", error.message);
       }
     }
+    requestPendingSync();
   }
 
   function logout() {
@@ -570,10 +794,10 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <Nav user={user} onLogout={logout}/>
       <Routes>
-        <Route path="/" element={<Home user={user}/>}/>
+        <Route path="/" element={<Home user={user} online={online}/>}/>
         <Route path="/login" element={user ? <Navigate to="/my-links" replace/> : <AuthPage mode="login" onAuthenticated={handleAuthenticated}/>}/>
         <Route path="/register" element={user ? <Navigate to="/my-links" replace/> : <AuthPage mode="register" onAuthenticated={handleAuthenticated}/>}/>
-        <Route path="/my-links" element={<MyLinks user={user}/>}/>
+        <Route path="/my-links" element={<MyLinks user={user} online={online}/>}/>
         <Route path="/admin" element={<AdminRoute user={user}><AdminDashboard/></AdminRoute>}/>
         <Route path="/:code/stats" element={<Stats/>}/>
         <Route path="*" element={<NotFound/>}/>
