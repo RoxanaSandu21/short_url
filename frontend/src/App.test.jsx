@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import App from "./App.jsx";
 
@@ -28,6 +28,8 @@ function renderApp(path = "/") {
 }
 
 describe("Shortly application", () => {
+  afterEach(() => cleanup());
+
   beforeEach(() => {
     localStorage.clear();
     axiosRequest.mockReset();
