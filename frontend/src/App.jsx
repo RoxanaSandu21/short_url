@@ -703,6 +703,36 @@ function NotFound() {
 export default function App() {
   const [user, setUser] = useState(null);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [online, setOnline] = useState(() => navigator.onLine);
+
+  useEffect(() => {
+    const updateOnlineState = () => setOnline(navigator.onLine);
+    window.addEventListener("online", updateOnlineState);
+    window.addEventListener("offline", updateOnlineState);
+    return () => {
+      window.removeEventListener("online", updateOnlineState);
+      window.removeEventListener("offline", updateOnlineState);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (checkingSession) return;
+
+    const scopeKey = offlineScopeKey(user);
+    const synchronize = () => {
+      if (!navigator.onLine) return;
+      void syncPendingRequests(scopeKey, data => api.create(data))
+        .catch(error => console.warn("Offline link synchronization failed:", error.message));
+    };
+
+    synchronize();
+    window.addEventListener("online", synchronize);
+    window.addEventListener(SYNC_REQUESTED, synchronize);
+    return () => {
+      window.removeEventListener("online", synchronize);
+      window.removeEventListener(SYNC_REQUESTED, synchronize);
+    };
+  }, [checkingSession, user?.id]);
 
   useEffect(() => {
     const token = localStorage.getItem(TOKEN_KEY);
@@ -722,12 +752,18 @@ export default function App() {
     const previousBrowserId = localStorage.getItem("shortly-owner-id");
     if (previousBrowserId) {
       try {
+        await movePendingScope(`browser:${previousBrowserId}`, `user:${result.user.id}`);
+      } catch (error) {
+        console.warn("Could not move offline requests to the account:", error.message);
+      }
+      try {
         await api.claimLegacy(previousBrowserId);
         localStorage.removeItem("shortly-owner-id");
       } catch (error) {
         console.warn("Could not import previous browser links:", error.message);
       }
     }
+    requestPendingSync();
   }
 
   function logout() {
@@ -743,10 +779,10 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <Nav user={user} onLogout={logout}/>
       <Routes>
-        <Route path="/" element={<Home user={user}/>}/>
+        <Route path="/" element={<Home user={user} online={online}/>}/>
         <Route path="/login" element={user ? <Navigate to="/my-links" replace/> : <AuthPage mode="login" onAuthenticated={handleAuthenticated}/>}/>
         <Route path="/register" element={user ? <Navigate to="/my-links" replace/> : <AuthPage mode="register" onAuthenticated={handleAuthenticated}/>}/>
-        <Route path="/my-links" element={<MyLinks user={user}/>}/>
+        <Route path="/my-links" element={<MyLinks user={user} online={online}/>}/>
         <Route path="/admin" element={<AdminRoute user={user}><AdminDashboard/></AdminRoute>}/>
         <Route path="/:code/stats" element={<Stats/>}/>
         <Route path="*" element={<NotFound/>}/>
